@@ -18,7 +18,7 @@ app.use(express.json({ limit: "2mb" }));
 const heavyLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   maxRequests: 15,
-  message: "Too many itinerary requests in a short time. Please wait a few minutes and try again.",
+  message: "Too many itinerary requests in a short window. Please wait a few minutes and try again.",
 });
 const interactiveLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
@@ -29,7 +29,7 @@ const openDataLimiter = createRateLimiter({
   maxRequests: 80,
 });
 
-// Bounded server-side TTL caches (reduces API quota consumption across visitors)
+// Bounded server-side TTL caches (dramatically reduces API quota consumption across visitors)
 const insightsCache = new TtlCache<any>(100, 6 * 60 * 60 * 1000); // 6 hours
 const placeGuideCache = new TtlCache<any>(200, 24 * 60 * 60 * 1000); // 24 hours
 const nearbyCache = new TtlCache<any>(250, 6 * 60 * 60 * 1000); // 6 hours
@@ -41,11 +41,11 @@ function sanitizeText(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
-// Shared Gemini client with required header
+// Shared Gemini client with required telemetry header
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error("Server API key is not configured. Please check the GEMINI_API_KEY environment variable.");
+    throw new Error("API key is not configured. Please check the GEMINI_API_KEY environment variable.");
   }
   return new GoogleGenAI({
     apiKey,
@@ -57,7 +57,7 @@ function getGeminiClient() {
   });
 }
 
-// Active free-tier-friendly models with fast latency and clean retry/fallback
+// Active non-deprecated free-tier-friendly models with fast latency and clean retry/fallback
 async function generateContentWithRetry(prompt: string, config: Record<string, any> = {}) {
   const ai = getGeminiClient();
   const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
@@ -100,10 +100,10 @@ async function generateContentWithRetry(prompt: string, config: Record<string, a
 
   const msg = String(lastError?.message || "");
   if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
-    throw new Error("The free request limit was reached temporarily. Please wait a moment and try again.");
+    throw new Error("Temporary free-tier rate limit reached. Please wait a moment and try again.");
   }
   if (msg.includes("403") || msg.includes("API_KEY_INVALID") || msg.includes("PERMISSION_DENIED")) {
-    throw new Error("API key could not be verified. Please check the GEMINI_API_KEY environment variable.");
+    throw new Error("API key verification failed. Please check the GEMINI_API_KEY environment variable.");
   }
   throw lastError || new Error("The service is temporarily unavailable. Please try again.");
 }
@@ -149,7 +149,7 @@ function extractJsonFromText(rawText: string): any {
     if (firstBrace !== -1 && lastBrace > firstBrace) {
       return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
     }
-    throw new Error("Response could not be parsed into the expected structure.");
+    throw new Error("Could not parse structured data from the response.");
   }
 }
 
@@ -157,13 +157,12 @@ function extractJsonFromText(rawText: string): any {
 function parseExtendedMinutes(timeStr: string): number {
   if (!timeStr) return 9 * 60;
   const clean = String(timeStr).trim();
-  const lower = clean.toLowerCase();
   const isExplicitNextDay =
     clean.includes("+1") ||
-    lower.includes("next") ||
-    lower.includes("midnight") ||
-    lower.includes("ertesi") ||
-    lower.includes("gece yarısı");
+    clean.toLowerCase().includes("next") ||
+    clean.toLowerCase().includes("midnight") ||
+    clean.toLowerCase().includes("ertesi") ||
+    clean.toLowerCase().includes("gece yarısı");
 
   const match = clean.match(/(\d{1,2}):(\d{2})/);
   if (!match) return 9 * 60;
@@ -200,46 +199,51 @@ function getPaceRules(pace: string) {
   switch (pace) {
     case "yavas":
       return {
-        label: "Slow & Relaxed (Chill)",
+        label: "Relaxed (Slow & Easy)",
         stopsPerHour: 0.42,
         minStops: 3,
         maxStops: 8,
         instruction:
-          "Pace is SLOW & RELAXED (Chill): The traveler does not want to rush. Spend 1.5–2.5 hours comfortably per stop, with leisurely breakfasts and long coffee/dining breaks. Walking stretches should be short and restful.",
+          "PACE IS RELAXED (Chill): The traveler does not want to rush. Allow 1.5–2.5 hours at major spots, unhurried breakfasts, and generous coffee/meal breaks. Keep walks short and restorative so the day flows effortlessly.",
       };
     case "hizli":
       return {
-        label: "Fast Pace (Active Explorer)",
+        label: "Fast-Paced (Active Explorer)",
         stopsPerHour: 0.82,
         minStops: 7,
         maxStops: 15,
         instruction:
-          "Pace is FAST (Active Explorer): The traveler wants to see and experience as much as possible efficiently. Keep major visits focused at 45–60 minutes, keep meals practical (30–45 min), and weave in 15–30 minute mini stops like artisan gelato, local bakeries, street food, quick specialty coffee, or scenic viewpoints.",
+          "PACE IS FAST (Active Explorer): The traveler wants to see and experience a lot efficiently. Spend 45–60 minutes at typical highlights and keep meals quick and practical (30–45 min). Beyond main meals, weave in 15–30 min mini-stops like gelato shops, local bakeries, street food, quick specialty coffee, and scenic photo viewpoints.",
       };
     case "maraton":
       return {
-        label: "Maximum Explorer (Marathon)",
+        label: "Packed (Maximum Coverage)",
         stopsPerHour: 1.05,
         minStops: 9,
         maxStops: 20,
         instruction:
-          "Pace is MAXIMUM EXPLORER (Marathon): Short trip, maximum experiences! Keep stops dynamic (30–45 min), favor grab-and-go street food, famous gelato/pastry counters, historic arcades, atmospheric side streets, and photo overlooks chained seamlessly together. Include late-night spots and midnight bites whenever hours run past midnight.",
+          "PACE IS PACKED (Maximum Coverage): The trip is short and the traveler wants maximum sights, streets, and flavors! Keep stop durations brisk and efficient (30–45 min), favor street food, iconic bakeries/gelato, historic arcades, scenic alleys, and viewpoints chained smoothly together. On late-night days, include authentic nightlife venues and late-night eats.",
       };
     case "orta":
     default:
       return {
-        label: "Balanced Pace",
+        label: "Balanced (Classic)",
         stopsPerHour: 0.58,
         minStops: 5,
         maxStops: 11,
         instruction:
-          "Pace is BALANCED: Classic comfortable exploration rhythm. 1–1.5 hours at key sights, regular sit-down lunch and dinner breaks, plus 1–2 pleasant coffee or dessert stops.",
+          "PACE IS BALANCED: Classic well-paced rhythm. Allow 1–1.5 hours for major landmarks, proper lunch and dinner stops, plus 1–2 enjoyable coffee or dessert breaks in between.",
       };
   }
 }
 
 // Chronological sorting relative to dayStartHour so 23:30 -> 00:30 -> 02:30 stays in exact logical order
-function normalizeDayLocations(locations: any[], dayStartHour: string, fallbackCity: string, fallbackCountry: string) {
+function normalizeDayLocations(
+  locations: any[],
+  dayStartHour: string,
+  fallbackCity: string,
+  fallbackCountry: string
+) {
   const dayStartMin = parseExtendedMinutes(dayStartHour || "09:00");
 
   const enriched = (locations || []).map((loc: any, originalIdx: number) => {
@@ -253,6 +257,8 @@ function normalizeDayLocations(locations: any[], dayStartHour: string, fallbackC
       const m = parseInt(startMatch[2], 10);
       let minutes = h * 60 + m;
 
+      // If start time is earlier than day's starting hour (e.g. 00:30 or 02:15 on a day starting at 09:00),
+      // it belongs to the late-night continuation (+24h)
       if (minutes < dayStartMin - 30) {
         minutes += 24 * 60;
         isNextDay = true;
@@ -308,29 +314,29 @@ async function fetchDestinationInsights(params: {
   const dateRangeText =
     arrivalDate && departureDate
       ? `between ${arrivalDate} and ${departureDate}`
-      : "in the coming days";
+      : "in the coming weeks";
 
   const prompt = `
     Perform a live web search for "${locationLabel}" ${dateRangeText}.
-    Find the following practical information:
-    1. Real upcoming or ongoing events during these dates (${dateRangeText}): concerts, museum exhibitions, festivals, street markets, theater/cinema screenings, or seasonal events. If exact date matches are limited, include well-known recurring seasonal events or major exhibitions for that month.
-    2. Practical airport transfer and local public transit / transit card summary.
-    3. Expected seasonal weather and clothing/planning advice for those dates.
-    4. 4 genuinely useful local tips (tickets, payment norms, tipping, opening-hour quirks, tourist traps to avoid).
+    Research specifically:
+    1. Real events, concerts, exhibitions, festivals, street markets, theater/cinema screenings, or seasonal happenings occurring ${dateRangeText}. If exact dated events are sparse, include notable recurring/seasonal exhibitions or markets active during that month.
+    2. Practical airport transfer and local public transit card/ticket overview.
+    3. Expected seasonal weather and packing/planning advice for those dates.
+    4. Four genuinely practical local tips (tickets, payments, tipping, opening-hour quirks, tourist traps to avoid).
 
-    Respond ONLY with valid JSON strictly in English (no extra commentary):
+    Return ONLY valid JSON in natural, fluent English (no extra commentary):
     {
       "events": [
         {
           "name": "Event Name",
-          "dateRange": "Dates or schedule",
-          "venue": "Venue / Area",
+          "dateRange": "Date or seasonal window",
+          "venue": "Venue / District",
           "category": "Concert / Exhibition / Festival / Market / Show",
-          "description": "Concise 1-2 sentence overview"
+          "description": "Concise 1-2 sentence description"
         }
       ],
-      "transportSummary": "2 practical sentences about transit cards and getting around",
-      "weatherOrSeasonNote": "1-2 practical sentences about expected weather and packing",
+      "transportSummary": "Practical 2-sentence summary on airport transfer and local transit passes",
+      "weatherOrSeasonNote": "Practical 1-2 sentence note on expected weather and clothing",
       "localTips": ["Tip 1", "Tip 2", "Tip 3", "Tip 4"]
     }
   `;
@@ -359,7 +365,7 @@ async function fetchDestinationInsights(params: {
     insightsCache.set(cacheKey, result);
     return result;
   } catch (err) {
-    console.warn("[Insights] Failed to fetch live destination insights:", err);
+    console.warn("[Events & External Sources] Live research failed:", err);
     return undefined;
   }
 }
@@ -388,7 +394,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     } = req.body;
 
     if (!country || !cities) {
-      return res.status(400).json({ error: "Destination country and city are required." });
+      return res.status(400).json({ error: "Country and city are required." });
     }
 
     const itineraryCacheKey = JSON.stringify({
@@ -415,6 +421,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
     const paceRules = getPaceRules(pace);
 
+    // Determine exact day count
     let totalDays = Number(daysCount) || 3;
     let computedTotalHours = totalDays * 24;
     let computedAvailableHours = totalDays * 10;
@@ -432,6 +439,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       }
     }
 
+    // Build per-day schedule specifications
     const daySpecs = Array.from({ length: totalDays }).map((_, i) => {
       const dayNumber = i + 1;
       const custom = customizeDayHours
@@ -462,51 +470,60 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
         (d) =>
           `- Day ${d.dayNumber}${d.date ? ` (${d.date})` : ""}: Start ${d.startHour} → End ${d.endHourLabel} (${d.activeHours} active hours, target ~${d.targetStops} stops${
             d.isOvernight
-              ? " | LATE-NIGHT CONTINUATION: Hours after 00:00 are part of this evening — schedule genuinely open late-night venues"
+              ? " | LATE-NIGHT CONTINUATION: Hours past 00:00 continue this same evening; plan genuinely late-open venues"
               : ""
           })`
       )
       .join("\n");
 
     const prompt = `
-      You are a seasoned travel planner who knows cities on foot and understands neighborhood flow, local dining rhythms, and authentic street culture.
-      Plan like a thoughtful human traveler who gets hungry, enjoys spontaneous coffee or gelato breaks, and knows how to chain neighborhoods together smoothly.
+      You are a seasoned, street-smart travel planner who has genuinely walked these cities and knows their neighborhood rhythms.
+      Design like a real human traveler — someone who gets hungry, enjoys a quick gelato or espresso down a side street, appreciates logical walking loops, and knows where to go late at night.
 
       ### Trip Details:
       - Country: ${country}
       - City / Cities: ${cities}
-      - District / Neighborhood Focus: ${districts || "Open (City-wide)"}
-      - Travel Dates: ${arrivalDate || "Not specified"} (${arrivalTime || ""}) → ${departureDate || "Not specified"} (${departureTime || ""})
+      - Districts / Neighborhood Focus: ${districts || "Not specified (City-wide)"}
+      - Dates: ${arrivalDate || "Not specified"} (${arrivalTime || ""}) → ${departureDate || "Not specified"} (${departureTime || ""})
       - Accommodation: ${accommodation || "Not specified"}
-      - Planning Scope: ${planType === "flights" ? "Tailored to exact flight arrival/departure window" : `${totalDays}-day itinerary`}
-      - Trip Style (in priority order): ${travelStyle || "General Highlights"}
+      - Planning Mode: ${planType === "flights" ? "Match net time between flights" : `${totalDays}-day itinerary`}
+      - Trip Focus (Priority Order): ${travelStyle || "General Highlights"}
       ${Array.isArray(travelStyles) && travelStyles.length > 0 ? `- Selected Themes: ${travelStyles.join(" → ")}` : ""}
       - Travel Pace: ${paceRules.label}
 
-      ### PACE & RHYTHM RULE (CRITICAL):
+      ### PACE & RHYTHM RULE (VERY IMPORTANT):
       ${paceRules.instruction}
 
-      ### DAY-BY-DAY SCHEDULE & LATE-NIGHT RULE (CRITICAL):
+      ### DAY-BY-DAY SCHEDULE & LATE-NIGHT CONTINUATION RULES (CRITICAL):
       ${daySpecsText}
 
-      STRICT TIME FLOW RULES:
-      1. Every day MUST start at its assigned start hour (e.g. 09:00 or 10:00) and move forward chronologically (morning → midday → evening → late night).
-      2. If a day ends at "00:00 (Midnight)" or "01:00 / 02:00 / 03:00 / 04:00 (Next Night)", those past-midnight hours are a CONTINUATION of that same evening!
-         - NEVER schedule backwards from 03:00 to 09:00.
+      STRICT CHRONOLOGICAL RULES:
+      1. Every day MUST start at its specified morning start hour (e.g., 09:00 or 10:00) and flow strictly forward (morning → afternoon → evening → late night).
+      2. If a day ends at "00:00 (Midnight)" or "01:00 / 02:00 / 03:00 / 04:00 (Next Night)", those post-midnight hours are the CONTINUATION OF THAT SAME EVENING!
+         - NEVER schedule 03:00 before 09:00 in reverse order.
          - Correct example: 09:30 → 11:00 → ... → 21:00 → 22:45 → 00:15 → 01:45 → 03:00.
-         - Mark stops starting after 00:00 with "isNextDay": true and ONLY recommend venues genuinely open at those hours (cocktail bars, live music, pubs, late-night eateries, illuminated viewpoints, night walks, 24h bakeries).
-      3. In flight mode, Day 1 begins ~1 hour after landing and the final day wraps up ~3.5 hours before departure whenever those times allow a sensible flow.
+         - Mark all post-00:00 stops with "isNextDay": true and ONLY recommend places realistically open at that hour (cocktail bars, live music, pubs, late-night street food/diners, illuminated night viewpoints, night walks, 24-hour bakeries/cafés).
+      3. In flight mode, factor in landing time (+1 hr buffer on Day 1) and departure flight (-3.5 hr buffer on the final day) whenever it produces a sensible day flow.
 
-      ### HUMAN-CENTERED ROUTING RULES:
-      - Even if the traveler did not select "Food & Drink" as their primary focus, real people still need lunch, dinner, and (especially on Fast/Marathon pace) quick coffee, gelato, pastry, or local street-food stops woven naturally into the walking flow.
-      - Sequence each day's stops geographically so consecutive stops connect smoothly on foot or via short transit hops.
-      - For every stop, include "transportFromPrev" (e.g., "6 min walk", "Metro Line 2 · 2 stops", or "Start of day" for the first stop) and a concrete "practicalTip" (e.g., "Book online tickets in advance to skip the 30-min queue").
-      ${districts ? `- STRICT AREA BOUNDARY: All venues MUST be located inside or within walking distance of "${districts}" (${cities}, ${country}).` : `- STRICT AREA BOUNDARY: All venues MUST be located in "${cities}, ${country}".`}
-      ${accommodation ? `- ACCOMMODATION START: Begin each day conveniently close to "${accommodation}".` : ""}
-      - Every venue MUST be a real, existing place with accurate latitude/longitude coordinates and a real street address. Never invent fictional places.
-      - Hit the target stop count (targetStops) specified for each day.
+      ### HUMAN-CENTERED ROUTE RULES:
+      - Even if the traveler didn't choose "Food & Drink", real people still eat during a 12–18 hour day! Keep the primary focus aligned with their chosen themes, while naturally weaving in lunch, dinner, and (especially on Fast/Packed pace) quick coffee, gelato, local pastry, or street-food stops.
+      - Sequence stops geographically so each stop chains smoothly to the next on foot or via short transit hops.
+      - Include realistic transit from the previous stop ("transportFromPrev", e.g., "6 min walk", "Metro Line 2 · 2 stops"; use "Start of day" for the first stop) and a genuinely useful "practicalTip" (e.g., "Book timed entry online to skip the 30-min queue").
+      ${
+        districts
+          ? `- STRICT AREA BOUNDARY: All venues MUST be located inside or within easy walking distance of "${districts}" (${cities}, ${country}).`
+          : `- STRICT AREA BOUNDARY: All venues MUST be located in "${cities}, ${country}".`
+      }
+      ${
+        accommodation
+          ? `- ACCOMMODATION START: Begin each day at a logical starting point near or easily reached from "${accommodation}".`
+          : ""
+      }
+      - Every stop must be a REAL, existing venue with accurate latitude/longitude coordinates and street address. Never invent fictional places.
+      - Meet the target number of stops (targetStops) specified for each day.
 
-      Respond strictly in natural, polished English matching the JSON schema exactly.
+      Write ALL text fields in natural, crisp English and adhere strictly to the JSON schema.
+      Note: For the "category" enum field, you MUST still output one of these exact internal keys: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga.
     `;
 
     const itinerarySchema = {
@@ -532,7 +549,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
                   properties: {
                     name: { type: Type.STRING },
                     description: { type: Type.STRING },
-                    anecdote: { type: Type.STRING, description: "Short local story or insider detail" },
+                    anecdote: { type: Type.STRING, description: "Short local story or interesting detail in English" },
                     duration: { type: Type.STRING, description: "e.g., 45 min, 1.5 hrs, 20 min" },
                     lat: { type: Type.NUMBER },
                     lng: { type: Type.NUMBER },
@@ -540,15 +557,16 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
                     address: { type: Type.STRING },
                     category: {
                       type: Type.STRING,
-                      description: "Only one of: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga",
+                      description:
+                        "Must be one of these exact keys: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga",
                     },
-                    practicalTip: { type: Type.STRING, description: "Practical booking, timing, or ordering tip" },
-                    transportFromPrev: { type: Type.STRING, description: "How to reach from previous stop ('Start of day' for first stop)" },
-                    isNextDay: { type: Type.BOOLEAN, description: "true if stop falls after 00:00 midnight" },
+                    practicalTip: { type: Type.STRING, description: "Practical visiting, booking, or ordering tip in English" },
+                    transportFromPrev: { type: Type.STRING, description: "Transit from previous stop (use 'Start of day' for stop #1)" },
+                    isNextDay: { type: Type.BOOLEAN, description: "true if the stop takes place past 00:00 midnight" },
                     extraPlaces: {
                       type: Type.ARRAY,
                       items: { type: Type.STRING },
-                      description: "2 nearby bonus spots along the way",
+                      description: "2 notable nearby spots to glance at along the way",
                     },
                   },
                   required: [
@@ -576,6 +594,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       required: ["totalHours", "availableHours", "days"],
     };
 
+    // Run itinerary generation + live web-grounded events/insights in parallel
     const [itineraryResult, insightsResult] = await Promise.allSettled([
       generateContentWithRetry(prompt, {
         responseMimeType: "application/json",
@@ -590,7 +609,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
     const rawText = itineraryResult.value.text;
     if (!rawText) {
-      throw new Error("Could not generate itinerary data. Please try again.");
+      throw new Error("Empty itinerary response received. Please try again.");
     }
 
     const parsed = JSON.parse(rawText);
@@ -662,12 +681,15 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
     }));
 
     const prompt = `
-      You are a knowledgeable local travel companion helping adjust Day ${day.dayNumber} ("${day.title}") in ${city}, ${country} ${districts ? `(${districts})` : ""}.
+      You are an experienced local travel companion walking the city alongside the user.
+      The traveler is viewing Day ${day.dayNumber} ("${day.title}") of their trip to ${city}, ${country} ${
+      districts ? `(${districts})` : ""
+    } and submitted a live adjustment request.
 
-      ### Current Day Window & Pace:
-      - Start: ${dayStart} → End: ${dayEndLabel}
+      ### Day Schedule & Pace:
+      - Window: ${dayStart} → ${dayEndLabel}
       - Pace: ${paceRules.label}
-      - Trip Concept: ${inputs?.travelStyle || "General Highlights"} (Always honor the traveler's spontaneous mood right now even if it differs from the overall trip theme.)
+      - Overall Trip Focus: ${inputs?.travelStyle || "General Highlights"} (Note: Even if the overall focus is Culture, freely honor spontaneous cravings like a cinema, quiet café, romantic viewpoint, gelato, or cocktail bar!)
 
       ### Current Stops on Day ${day.dayNumber}:
       ${JSON.stringify(currentStopsSummary)}
@@ -676,42 +698,42 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
       "${userRequest.trim()}"
 
       ### YOUR TASK:
-      Use live web search (Google Search) to find real places geographically close to this day's route!
-      Choose the right mode:
-      - If the traveler explicitly asks to add, remove, swap, or modify stops on the day (e.g., "Add a cinema to this route", "Add a romantic dinner spot", "Squeeze in a gelato stop", "Replace the museum with a park"):
-        → Return "mode": "updated". Preserve existing stops and weave the new stop(s) into the best chronological and geographic slot (adjust surrounding times slightly if needed, mark past-midnight stops with isNextDay: true). Return the COMPLETE updated list in "updatedLocations".
-      - If the traveler asks for options or ideas (e.g., "I'm tired, suggest a quiet café", "What indie cinemas are nearby?", "Suggest evening ideas"):
-        → Return "mode": "suggestions". Return 3 real, route-friendly venues in "suggestedSpots" with exact coordinates, suggested time slots, and why each fits this route so the traveler can add any of them with one click.
+      Use live web search (Google Search) to find REAL venues genuinely close to this day's geographic path.
+      Choose the appropriate mode:
+      - If the traveler asks to add, remove, reorder, or reshape the day directly (e.g., "Add an indie cinema", "Insert a romantic sunset terrace", "Squeeze in a gelato stop", "Swap the museum for a park"):
+        → Return "mode": "updated". Preserve existing stops while inserting/adjusting the requested venue(s) in the most logical geographic and chronological position (mark post-midnight stops isNextDay: true). Provide the FULL updated stop list in "updatedLocations".
+      - If the traveler is undecided or asking for ideas/options (e.g., "I'm tired, suggest a quiet café nearby", "What good cinemas are near this route?", "Suggest late-night options"):
+        → Return "mode": "suggestions". Provide 3 real, route-friendly recommendations in "suggestedSpots" with exact coordinates, suggested time slot, and why each fits so they can add their pick with one click.
 
-      Respond ONLY with valid JSON strictly in English:
+      Return ONLY valid JSON in natural English (use internal category keys: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga):
       {
         "mode": "updated" | "suggestions",
-        "assistantNote": "Friendly, clear 1-2 sentence explanation",
+        "assistantNote": "Friendly, clear 1-2 sentence explanation in English",
         "updatedLocations": [
           {
             "name": "Venue Name",
             "description": "Concise description",
             "anecdote": "Interesting local detail",
             "duration": "e.g., 45 min",
-            "lat": 41.0082,
-            "lng": 28.9784,
+            "lat": 41.8902,
+            "lng": 12.4922,
             "suggestedTime": "16:30 - 17:15",
             "address": "Full street address",
             "category": "gezi|yemek|atistirmalik|kafe|gece|etkinlik|sinema|romantik|alisveris|doga",
             "practicalTip": "Practical tip",
-            "transportFromPrev": "Walking or transit estimate from previous stop",
+            "transportFromPrev": "Transit from previous stop",
             "isNextDay": false,
-            "extraPlaces": ["Nearby bonus 1", "Nearby bonus 2"]
+            "extraPlaces": ["Nearby point 1", "Nearby point 2"]
           }
         ],
         "suggestedSpots": [
           {
-            "name": "Suggested Venue Name",
-            "description": "Why this fits the route and mood",
+            "name": "Recommended Venue",
+            "description": "Why it fits this route and mood",
             "anecdote": "Short local detail",
             "duration": "e.g., 1 hr",
-            "lat": 41.0082,
-            "lng": 28.9784,
+            "lat": 41.8902,
+            "lng": 12.4922,
             "suggestedTime": "16:00 - 17:00",
             "address": "Full street address",
             "category": "kafe|sinema|romantik|atistirmalik|gece|yemek|gezi|etkinlik|alisveris|doga",
@@ -744,18 +766,18 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
 
     res.json({
       mode: updatedLocations ? "updated" : "suggestions",
-      assistantNote: parsed.assistantNote || "Updated your day plan based on your request.",
+      assistantNote: parsed.assistantNote || "Reviewed your request for this day.",
       updatedLocations,
       suggestedSpots,
       sources,
     });
   } catch (error: any) {
     console.error("Modify day error:", error);
-    res.status(500).json({ error: error.message || "Unable to update this day." });
+    res.status(500).json({ error: error.message || "Failed to update this day." });
   }
 });
 
-// 3. In-App Deep Place Guide & External Sources (Hybrid: Free English Wikipedia + OSM first, Gemini fallback + 24h cache)
+// 3. Deep Place Guide & External Sources (Hybrid: Free English Wikipedia + OSM first, Gemini fallback + 24h cache)
 app.post("/api/place-guide", openDataLimiter, async (req, res) => {
   try {
     const { location, arrivalDate } = req.body;
@@ -790,20 +812,20 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
       return res.json(freeGuide);
     }
 
-    // Step 2: Fallback to live web-grounded Gemini guide for local venues without Wikipedia pages
+    // Step 2: Fallback to live web-grounded guide for local venues without Wikipedia pages
     const prompt = `
       Perform a live web search for "${placeName}" (${location.address || `${city || ""}, ${country || ""}`})${
-      arrivalDate ? ` keeping the ${arrivalDate} season in mind` : ""
+      arrivalDate ? ` considering visits around ${arrivalDate}` : ""
     }.
-      Create a concise, accurate, practical visitor guide so the traveler has everything they need right inside the app.
+      Prepare a clear, accurate, practical visitor guide so the traveler doesn't need to leave the app to search.
 
-      Respond ONLY with valid JSON strictly in English:
+      Return ONLY valid JSON in natural English:
       {
-        "summary": "2-3 sentence overview of the venue and what makes it worthwhile",
+        "summary": "2-3 sentence overview of the place, visitor impressions, and current status",
         "openingHours": "Current opening hours (e.g., Daily 09:00 - 19:00, closed Mondays)",
-        "estimatedCost": "Ticket price or typical spend per person (e.g., Free or ~$15)",
-        "highlights": ["Must-see highlight 1", "Highlight 2", "Highlight 3"],
-        "foodOrDrinkTips": "What to eat, drink, or order inside or right next door",
+        "estimatedCost": "Entry fee or typical spend per person (e.g., Free or ~€15)",
+        "highlights": ["Must-see or must-do detail 1", "Detail 2", "Detail 3"],
+        "foodOrDrinkTips": "What to eat, drink, or try inside or right next door",
         "gettingThere": "Nearest metro/tram/bus stop and simple transit directions",
         "bestTimeToVisit": "Best time of day to avoid crowds or enjoy the best atmosphere"
       }
@@ -818,7 +840,7 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
 
     const guidePayload = {
       summary: parsed.summary || location.description || "",
-      openingHours: parsed.openingHours || "Check external sources for the latest opening hours.",
+      openingHours: parsed.openingHours || "Verify current hours via external sources.",
       estimatedCost: parsed.estimatedCost || "Varies",
       highlights: Array.isArray(parsed.highlights) ? parsed.highlights : [],
       foodOrDrinkTips: parsed.foodOrDrinkTips || "",
@@ -830,7 +852,7 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
     res.json(guidePayload);
   } catch (error: any) {
     console.error("Place guide error:", error);
-    res.status(500).json({ error: error.message || "Failed to load place guide." });
+    res.status(500).json({ error: error.message || "Could not load place guide." });
   }
 });
 
@@ -852,18 +874,20 @@ app.post("/api/research", interactiveLimiter, async (req, res) => {
     }
 
     const contextLoc = [city, country].filter(Boolean).join(", ");
-    const dateCtx = arrivalDate && departureDate ? ` (${arrivalDate} - ${departureDate})` : "";
+    const dateCtx = arrivalDate && departureDate ? ` (${arrivalDate} – ${departureDate})` : "";
 
     const prompt = `
-      A traveler asks the following question about ${contextLoc ? `their trip to "${contextLoc}"${dateCtx}` : "their trip"}:
+      The traveler is asking the following question about ${
+        contextLoc ? `their trip to "${contextLoc}"${dateCtx}` : "their trip"
+      }:
       "${query}"
 
-      Perform a live web search (Google Search) and provide a clear, direct, source-backed practical answer.
+      Perform a live web search (Google Search) and give a clear, direct, source-backed, and practical answer.
 
-      Respond ONLY with valid JSON strictly in English:
+      Return ONLY valid JSON in natural English:
       {
-        "answer": "Clear, direct 2-4 sentence answer",
-        "bulletPoints": ["Concrete fact/price/hour/venue 1", "Point 2", "Point 3", "Point 4"]
+        "answer": "Direct, comprehensive 2-4 sentence answer",
+        "bulletPoints": ["Concrete fact/price/hour/venue bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"]
       }
     `;
 
@@ -884,11 +908,11 @@ app.post("/api/research", interactiveLimiter, async (req, res) => {
     res.json(payload);
   } catch (error: any) {
     console.error("Research error:", error);
-    res.status(500).json({ error: error.message || "Unable to complete research query." });
+    res.status(500).json({ error: error.message || "Could not fetch research results." });
   }
 });
 
-// 5. Nearby Spots Endpoint (Hybrid: Free Komoot Photon / OpenStreetMap first -> Zero Quota; Gemini fallback for nuanced vibe queries)
+// 5. Nearby Spots Endpoint (Hybrid: Free Komoot Photon + OSM Overpass first -> Zero Quota; Gemini fallback for vibe queries)
 app.post("/api/nearby", openDataLimiter, async (req, res) => {
   try {
     const locationName = sanitizeText(req.body?.locationName, 140);
@@ -929,34 +953,34 @@ app.post("/api/nearby", openDataLimiter, async (req, res) => {
       }
     }
 
-    // Step 2: Fallback to Gemini Search Grounding for descriptive/vibe queries (e.g., "cozy jazz bar")
+    // Step 2: Fallback to live search grounding for descriptive/vibe queries (e.g. "cozy jazz bar")
     const searchExtra = query
-      ? `Prioritize venues matching this specific style or name: "${query}".`
+      ? `The traveler specifically searched for "${query}"; prioritize matching spots.`
       : "";
 
     const prompt = `
-      The traveler is right near "${locationName}" (lat: ${lat || ""}, lng: ${lng || ""}) in "${city || ""}, ${country || ""}".
-      Perform a live web search and recommend the 4 best REAL "${category}" places within walking or short driving distance.
+      The traveler is right next to "${locationName}" (lat: ${lat || ""}, lng: ${lng || ""}) in "${city || ""}, ${country || ""}".
+      Perform a live web search to find the 4 best REAL "${category}" spots within walking or short driving distance.
       ${searchExtra}
 
-      Category key meanings:
-      - restoran: Local restaurant, bistro, dining
-      - cafe: Specialty coffee shop, quiet café, bakery, breakfast
-      - atistirmalik: Gelato, local pastry, dessert, street food
-      - bar: Pub, cocktail bar, wine bar, nightlife
-      - sinema: Cinema, indie art-house cinema, theater, live stage
-      - benzinlik: Fuel / gas station
+      Category mapping:
+      - restoran: Local dining, restaurants, dinner spots
+      - cafe: Specialty coffee, cozy cafés, bakeries, breakfast
+      - atistirmalik: Gelato, local desserts, street food, quick bites
+      - bar: Pubs, cocktail bars, wine bars, nightlife
+      - sinema: Cinemas, indie film houses, theaters, live venues
+      - benzinlik: Fuel stations & convenience stops
 
-      Respond ONLY with valid JSON strictly in English:
+      Return ONLY valid JSON in natural English:
       {
         "places": [
           {
             "name": "Real Venue Name",
-            "description": "Why it's worth visiting, signature items, atmosphere",
+            "description": "Why it's worth visiting, signature items, and vibe",
             "distance": "e.g., 220m, ~3 min walk",
             "address": "Full street address",
-            "lat": 41.0082,
-            "lng": 28.9784,
+            "lat": 41.8902,
+            "lng": 12.4922,
             "estimatedDuration": "e.g., 30 min or 1 hr"
           }
         ]
@@ -978,7 +1002,7 @@ app.post("/api/nearby", openDataLimiter, async (req, res) => {
     res.json(payload);
   } catch (error: any) {
     console.error("Nearby error:", error);
-    res.status(500).json({ error: error.message || "Failed to find nearby venues." });
+    res.status(500).json({ error: error.message || "Could not search nearby spots." });
   }
 });
 
@@ -997,19 +1021,22 @@ app.post("/api/alternative", interactiveLimiter, async (req, res) => {
     } = req.body;
 
     if (!currentPlaceName) {
-      return res.status(400).json({ error: "Current venue name is required." });
+      return res.status(400).json({ error: "Current stop name is required." });
     }
 
     const paceRules = getPaceRules(pace);
 
     const prompt = `
-      The traveler wants to swap out "${currentPlaceName}" during their trip to "${districts ? `${districts}, ` : ""}${cities || ""}, ${country || ""}" for a great real alternative nearby.
-      - Trip Style: ${travelStyle || "General Highlights"}
+      The traveler wants to skip "${currentPlaceName}" during their trip to "${
+      districts ? `${districts}, ` : ""
+    }${cities || ""}, ${country || ""}" and swap it for a fresh, real alternative.
+      - Theme: ${travelStyle || "General Highlights"}
       - Pace: ${paceRules.label}
       - Time Slot: ${suggestedTime || "Similar time slot"}
-      - Already in itinerary (DO NOT repeat any of these): ${JSON.stringify(existingNames)}
+      - Already in itinerary (NEVER repeat): ${JSON.stringify(existingNames)}
 
-      Recommend one authentic, real alternative in the same area with accurate lat/lng coordinates and address. Respond strictly in English matching the JSON schema.
+      Recommend a great real alternative in the same area/neighborhood with accurate coordinates and address.
+      Write all fields in English (keep "category" as one of: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga) and follow the JSON schema.
     `;
 
     const response = await generateContentWithRetry(prompt, {
@@ -1054,7 +1081,7 @@ app.post("/api/alternative", interactiveLimiter, async (req, res) => {
     res.json(JSON.parse(response.text));
   } catch (error: any) {
     console.error("Alternative error:", error);
-    res.status(500).json({ error: error.message || "Failed to find an alternative stop." });
+    res.status(500).json({ error: error.message || "Failed to generate an alternative stop." });
   }
 });
 
@@ -1063,7 +1090,7 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
   try {
     const { itinerary, travelStyle, cities, country, districts, pace = "hizli" } = req.body;
     if (!itinerary || !Array.isArray(itinerary.days)) {
-      return res.status(400).json({ error: "A valid itinerary is required to add more stops." });
+      return res.status(400).json({ error: "No valid itinerary found to expand." });
     }
 
     const paceRules = getPaceRules(pace);
@@ -1075,13 +1102,14 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
     }));
 
     const prompt = `
-      The traveler wants to pack more experiences into their trip to "${districts ? `${districts}, ` : ""}${cities || ""}, ${country || ""}".
-      Trip Style: ${travelStyle || "General Highlights"} | Pace: ${paceRules.label}
+      The traveler wants to enrich their "${districts ? `${districts}, ` : ""}${cities || ""}, ${country || ""}" itinerary with more stops.
+      Theme: ${travelStyle || "General Highlights"} | Pace: ${paceRules.label}
       Current days:
       ${JSON.stringify(simplified)}
 
-      For each day, recommend 3 REAL additional stops NOT already in the list that fit naturally along that day's neighborhood flow (e.g., local bakery/gelato, hidden alley/passage, scenic overlook, specialty coffee, or late-night spot).
-      Assign a realistic suggestedTime within the day's hours (set isNextDay: true if past 00:00). Respond strictly in English.
+      For each day, recommend 3 REAL additional stops NOT already in the list that sit naturally along that day's route (e.g., local gelato/bakery/street food, scenic alley/arcade, viewpoint, or late-night venue).
+      Give each new stop a realistic suggestedTime within that day's window (set isNextDay: true if past 00:00).
+      Write all fields in English (keep "category" as one of: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga).
     `;
 
     const response = await generateContentWithRetry(prompt, {
@@ -1216,7 +1244,7 @@ app.post("/api/route-geometry", openDataLimiter, async (req, res) => {
       const osrmUrl = `https://router.project-osrm.org/route/v1/${safeProfile}/${coordStr}?overview=full&geometries=geojson`;
       const osrmRes = await fetch(osrmUrl, {
         signal: controller.signal,
-        headers: { "User-Agent": "TripPlanner/1.0 (AlpersWorks)" },
+        headers: { "User-Agent": "TripPlannerAlpersWorks/1.0" },
       });
       clearTimeout(timeoutId);
 
@@ -1232,6 +1260,7 @@ app.post("/api/route-geometry", openDataLimiter, async (req, res) => {
         return res.json({ path: null, distanceMeters: 0, durationSeconds: 0 });
       }
 
+      // Convert GeoJSON [lng, lat] to Leaflet [lat, lng]
       const pathLatLng: [number, number][] = rawCoords.map(
         (pair: [number, number]) => [pair[1], pair[0]]
       );

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   ItineraryData,
   LocationDetails,
@@ -11,12 +11,12 @@ import NearbySpots from "./components/NearbySpots";
 import DayPromptBar from "./components/DayPromptBar";
 import PlaceGuideModal from "./components/PlaceGuideModal";
 import CityResearchPanel from "./components/CityResearchPanel";
+import { PWAInstallButton } from "./components/PWAInstallButton";
+import { OfflineIndicator } from "./components/OfflineIndicator";
 import GitHubStarModal, {
   GITHUB_REPO_URL,
   GITHUB_STAR_DISMISSED_KEY,
 } from "./components/GitHubStarModal";
-import { PWAInstallButton } from "./components/PWAInstallButton";
-import { OfflineIndicator } from "./components/OfflineIndicator";
 import {
   MapPin,
   Calendar,
@@ -78,8 +78,17 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // GitHub Star prompt shown after a new itinerary is generated
-  const [showGitHubStarModal, setShowGitHubStarModal] = useState(false);
+  // GitHub Star popup shown shortly after generating a route
+  const [isStarModalOpen, setIsStarModalOpen] = useState(false);
+  const starTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (starTimerRef.current) {
+        window.clearTimeout(starTimerRef.current);
+      }
+    };
+  }, []);
 
   // Auto-persist active itinerary so mobile tab suspension never loses the user's trip
   useEffect(() => {
@@ -170,20 +179,12 @@ export default function App() {
     }
   });
 
-  const handleDismissGitHubStarForever = () => {
-    try {
-      localStorage.setItem(GITHUB_STAR_DISMISSED_KEY, "1");
-    } catch {
-      // Ignore storage error
-    }
-    setShowGitHubStarModal(false);
-  };
-
   // Save/load/delete plans
   const handleSavePlan = () => {
     if (!itinerary || !inputs) return;
-    const dayWord = itinerary.days.length === 1 ? "Day" : "Days";
-    const planTitle = `${inputs.cities}, ${inputs.country} (${itinerary.days.length} ${dayWord})`;
+    const planTitle = `${inputs.cities}, ${inputs.country} (${itinerary.days.length} ${
+      itinerary.days.length === 1 ? "Day" : "Days"
+    })`;
     const newPlan = {
       id: Date.now().toString(),
       title: planTitle,
@@ -238,6 +239,15 @@ export default function App() {
     });
   };
 
+  const handleDismissStarModalForever = () => {
+    try {
+      localStorage.setItem(GITHUB_STAR_DISMISSED_KEY, "1");
+    } catch {
+      // Ignore storage errors
+    }
+    setIsStarModalOpen(false);
+  };
+
   // 1. Generate new itinerary
   const handleGenerate = async (formInputs: PlanInputs) => {
     setIsLoading(true);
@@ -249,6 +259,11 @@ export default function App() {
     setActiveGuideLocation(null);
     setDayUndoHistory({});
 
+    if (starTimerRef.current) {
+      window.clearTimeout(starTimerRef.current);
+      starTimerRef.current = null;
+    }
+
     try {
       const response = await fetch("/api/generate-itinerary", {
         method: "POST",
@@ -258,7 +273,7 @@ export default function App() {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Unable to generate your itinerary.");
+        throw new Error(data.error || "Failed to generate itinerary.");
       }
 
       setItinerary(data);
@@ -269,20 +284,20 @@ export default function App() {
         setActiveLocation(data.days[0].locations[0]);
       }
 
-      // Show tasteful GitHub Star popup shortly after the itinerary renders
+      // Show GitHub Star popup shortly after the route finishes generating
+      let isDismissedForever = false;
       try {
-        if (localStorage.getItem(GITHUB_STAR_DISMISSED_KEY) !== "1") {
-          window.setTimeout(() => {
-            setShowGitHubStarModal(true);
-          }, 1200);
-        }
+        isDismissedForever = localStorage.getItem(GITHUB_STAR_DISMISSED_KEY) === "1";
       } catch {
-        window.setTimeout(() => {
-          setShowGitHubStarModal(true);
+        isDismissedForever = false;
+      }
+      if (!isDismissedForever) {
+        starTimerRef.current = window.setTimeout(() => {
+          setIsStarModalOpen(true);
         }, 1200);
       }
     } catch (err: any) {
-      setError(err.message || "Failed to generate itinerary.");
+      setError(err.message || "Could not create your itinerary.");
     } finally {
       setIsLoading(false);
     }
@@ -310,13 +325,13 @@ export default function App() {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Unable to add more stops.");
+        throw new Error(data.error || "Failed to add extra stops.");
       }
 
       setItinerary(data);
-      showToast("Added extra stops to each day.");
+      showToast("Added fresh stops to each day.");
     } catch (err: any) {
-      showToast(err.message || "Could not expand itinerary.");
+      showToast(err.message || "Could not expand the itinerary.");
     } finally {
       setIsExpanding(false);
     }
@@ -392,12 +407,14 @@ export default function App() {
       d.dayNumber === dayNumber ? { ...d, locations: updatedLocs } : d
     );
     setItinerary({ ...itinerary, days: updatedDays });
-    showToast(`Removed "${locName}" from your itinerary.`);
+    showToast(`Removed "${locName}" from the route.`);
   };
 
+  // Add an upcoming event into the currently active day (or Day 1)
   const handleAddEventToDay = (event: UpcomingEvent) => {
     if (!itinerary || !inputs) return;
-    const targetDayNum = typeof selectedDay === "number" ? selectedDay : itinerary.days[0]?.dayNumber || 1;
+    const targetDayNum =
+      typeof selectedDay === "number" ? selectedDay : itinerary.days[0]?.dayNumber || 1;
     const targetDay = itinerary.days.find((d) => d.dayNumber === targetDayNum);
     const fallbackLat = targetDay?.locations?.[0]?.lat || 0;
     const fallbackLng = targetDay?.locations?.[0]?.lng || 0;
@@ -412,7 +429,7 @@ export default function App() {
       suggestedTime: "19:30 - 21:30",
       address: event.venue ? `${event.venue}, ${inputs.cities}` : inputs.cities,
       category: "etkinlik",
-      practicalTip: "Check the event page ahead of time for tickets and entry hours.",
+      practicalTip: "Check the event page for exact entry times and ticket availability.",
       extraPlaces: [],
     };
 
@@ -461,7 +478,7 @@ export default function App() {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Unable to find an alternative stop.");
+        throw new Error(data.error || "Could not find an alternative stop.");
       }
 
       const alternativeLoc: LocationDetails = data;
@@ -487,7 +504,7 @@ export default function App() {
       setActiveLocation(alternativeLoc);
       showToast(`Swapped with "${alternativeLoc.name}".`);
     } catch (err: any) {
-      showToast(err.message || "No alternative found.");
+      showToast(err.message || "Could not find an alternative.");
     } finally {
       setReplacingLocName(null);
     }
@@ -496,7 +513,7 @@ export default function App() {
   // Export modal helpers
   const handleOpenExportModal = () => {
     if (!itinerary || !inputs) return;
-    const title = `${inputs.cities}${inputs.districts ? ` - ${inputs.districts}` : ""} Route`;
+    const title = `${inputs.cities}${inputs.districts ? ` - ${inputs.districts}` : ""} Route List`;
     setExportTitle(title);
 
     let locs: LocationDetails[] = [];
@@ -555,7 +572,7 @@ export default function App() {
       violet: "bg-violet-600",
       blue: "bg-blue-600",
     };
-    return map[color] || "bg-slate-900";
+    return map[color] || "bg-slate-950";
   };
 
   const activePaceMeta = PACE_OPTIONS.find((p) => p.id === (inputs?.pace || itinerary?.pace || "orta"));
@@ -563,8 +580,8 @@ export default function App() {
   const mapSelectedDay: number | "all" | "saved" = mainView === "saved" ? "saved" : selectedDay;
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] bg-[radial-gradient(ellipse_at_top,_rgba(226,232,240,0.5),_transparent_55%)] text-slate-900 antialiased flex flex-col">
-      {/* Top Bar (Strict 3-Zone Contract) */}
+    <div className="min-h-screen bg-[#f8fafc] bg-[radial-gradient(ellipse_at_top,_rgba(15,23,42,0.035),_transparent_58%)] text-slate-900 antialiased flex flex-col">
+      {/* Top Navigation Bar */}
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
           {/* Zone 1: Brand Wordmark */}
@@ -573,23 +590,23 @@ export default function App() {
             onClick={() => {
               if (itinerary) setMainView("route");
             }}
-            className="flex items-baseline gap-2 whitespace-nowrap shrink-0 group"
+            className="flex items-baseline gap-2 whitespace-nowrap shrink-0 group text-left"
           >
-            <span className="text-base sm:text-lg font-bold tracking-tight text-slate-950 font-display">
+            <span className="font-display text-lg font-bold tracking-tight text-slate-950">
               Trip Planner
             </span>
-            <span className="hidden sm:inline text-xs font-medium text-slate-400 group-hover:text-slate-600 transition-colors">
+            <span className="hidden sm:inline text-xs font-medium text-slate-400">
               by Alper&apos;s Works
             </span>
           </button>
 
           {/* Zone 2: Clean single-line navigation links */}
           {itinerary && (
-            <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-500">
+            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
               <button
                 type="button"
                 onClick={() => setMainView("route")}
-                className={`py-1.5 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                   mainView === "route"
                     ? "text-slate-950 border-slate-950 font-semibold"
                     : "border-transparent hover:text-slate-950"
@@ -600,7 +617,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMainView("research")}
-                className={`py-1.5 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                   mainView === "research"
                     ? "text-slate-950 border-slate-950 font-semibold"
                     : "border-transparent hover:text-slate-950"
@@ -611,7 +628,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMainView("saved")}
-                className={`py-1.5 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                   mainView === "saved"
                     ? "text-slate-950 border-slate-950 font-semibold"
                     : "border-transparent hover:text-slate-950"
@@ -622,16 +639,16 @@ export default function App() {
             </nav>
           )}
 
-          {/* Zone 3: Actions */}
+          {/* Zone 3: GitHub Star, Install & Primary Action */}
           <div className="flex items-center gap-2 shrink-0">
             <a
               href={GITHUB_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
               title="Star Trip Planner on GitHub"
             >
-              <Star className="w-3.5 h-3.5 text-amber-500" />
+              <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
               <span>GitHub</span>
             </a>
             <PWAInstallButton />
@@ -670,7 +687,7 @@ export default function App() {
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 md:py-10 flex-1">
         <AnimatePresence mode="wait">
           {!itinerary ? (
             <motion.div
@@ -683,7 +700,7 @@ export default function App() {
               <PlanForm onSubmit={handleGenerate} isLoading={isLoading} />
 
               {error && (
-                <div className="max-w-4xl mx-auto mt-6 p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl flex items-start gap-2.5 text-xs font-medium">
+                <div className="max-w-4xl mx-auto mt-6 p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl flex items-start gap-2.5 text-xs font-medium">
                   <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                   <div>
                     <span className="font-bold">Error:</span> {error}
@@ -693,12 +710,14 @@ export default function App() {
 
               {/* Saved Plans */}
               {savedPlans.length > 0 && (
-                <div className="max-w-4xl mx-auto mt-8 bg-white border border-slate-200/80 rounded-3xl p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="max-w-4xl mx-auto mt-8 bg-white border border-slate-200/80 shadow-xs rounded-2xl p-6 space-y-4">
                   <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                     <div>
-                      <h2 className="text-sm font-bold text-slate-950 font-display">Saved Itineraries</h2>
+                      <h2 className="font-display text-base font-bold text-slate-950">
+                        Saved Itineraries
+                      </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Pick up right where you left off on your previous routes.
+                        Pick up right where you left off on any saved route.
                       </p>
                     </div>
                   </div>
@@ -707,30 +726,32 @@ export default function App() {
                       <div
                         key={plan.id}
                         onClick={() => handleLoadPlan(plan)}
-                        className="p-4 rounded-2xl border border-slate-200/80 bg-slate-50/60 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex flex-col justify-between group"
+                        className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex flex-col justify-between group"
                       >
                         <div>
                           <div className="flex justify-between items-start gap-2">
-                            <h3 className="text-sm font-bold text-slate-950 truncate font-display">
+                            <h3 className="font-display text-sm font-bold text-slate-950 truncate">
                               {plan.inputs.cities}, {plan.inputs.country}
                             </h3>
                             <button
                               type="button"
                               onClick={(e) => handleDeletePlan(plan.id, e)}
                               className="text-slate-400 hover:text-rose-600 p-1 rounded-lg hover:bg-rose-50 transition-colors"
-                              title="Delete saved plan"
+                              title="Delete Plan"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                           <div className="text-xs text-slate-500 mt-1">
-                            {plan.itinerary.days.length} {plan.itinerary.days.length === 1 ? "Day" : "Days"} · {plan.inputs.travelStyle}
+                            {plan.itinerary.days.length}{" "}
+                            {plan.itinerary.days.length === 1 ? "Day" : "Days"} ·{" "}
+                            {plan.inputs.travelStyle}
                           </div>
                         </div>
                         <div className="text-[11px] text-slate-400 mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between">
                           <span className="font-mono tabular-nums">{plan.savedAt}</span>
                           <span className="text-slate-950 font-semibold group-hover:underline inline-flex items-center gap-0.5">
-                            Open Trip <ChevronRight className="w-3.5 h-3.5" />
+                            Open Route <ChevronRight className="w-3.5 h-3.5" />
                           </span>
                         </div>
                       </div>
@@ -749,7 +770,7 @@ export default function App() {
               className="space-y-6"
             >
               {/* Mobile / Tablet View Switcher */}
-              <div className="flex lg:hidden items-center gap-1 p-1 bg-slate-200/70 rounded-xl sticky top-[68px] z-30 backdrop-blur-sm">
+              <div className="flex lg:hidden items-center gap-1 p-1 bg-slate-200/70 rounded-xl sticky top-18 z-30 backdrop-blur-sm">
                 <button
                   type="button"
                   onClick={() => setMainView("route")}
@@ -792,19 +813,20 @@ export default function App() {
                 {/* Left Column (7 cols): Trip Summary, Day Prompt, Timeline OR Research */}
                 <div className={`lg:col-span-7 space-y-5 ${mainView === "map" ? "hidden lg:block" : "block"}`}>
                   {/* Trip Summary Header Card */}
-                  <div className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                  <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-5 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <div className="text-xs text-slate-500 font-mono tabular-nums">
                           {inputs?.arrivalDate} – {inputs?.departureDate} · {itinerary.days.length}{" "}
-                          {itinerary.days.length === 1 ? "Day" : "Days"} · ~{itinerary.availableHours}h net exploring
+                          {itinerary.days.length === 1 ? "Day" : "Days"} · ~{itinerary.availableHours}h
+                          net exploration
                         </div>
-                        <h1 className="text-xl sm:text-2xl font-bold text-slate-950 mt-1 font-display">
+                        <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 mt-1 tracking-tight">
                           {inputs?.cities}
                           {inputs?.districts ? ` (${inputs.districts})` : ""}, {inputs?.country}
                         </h1>
                         <div className="text-xs text-slate-500 mt-1">
-                          {inputs?.travelStyle} · Pace: {activePaceMeta?.label || "Balanced Pace"}
+                          {inputs?.travelStyle} · Pace: {activePaceMeta?.label || "Balanced"}
                         </div>
                       </div>
 
@@ -843,7 +865,8 @@ export default function App() {
                       <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div className="text-xs text-slate-700">
                           <span className="font-semibold text-slate-950">
-                            {eventsCount} upcoming {eventsCount === 1 ? "event" : "events"} found during your trip:
+                            {eventsCount} live {eventsCount === 1 ? "event" : "events"} found during
+                            your stay:
                           </span>{" "}
                           <span className="text-slate-500">
                             {itinerary.insights?.events
@@ -857,7 +880,7 @@ export default function App() {
                           onClick={() => setMainView("research")}
                           className="text-xs font-semibold text-slate-950 underline underline-offset-2 hover:text-slate-600 whitespace-nowrap shrink-0 self-start sm:self-center"
                         >
-                          View Events &amp; Sources
+                          Explore Events &amp; Sources
                         </button>
                       </div>
                     )}
@@ -876,22 +899,25 @@ export default function App() {
                   {mainView === "saved" && (
                     <div className="space-y-4">
                       {savedPlaces.length === 0 ? (
-                        <div className="bg-white border border-slate-200/80 rounded-2xl p-8 text-center space-y-2">
+                        <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-8 text-center space-y-2">
                           <Heart className="w-6 h-6 text-slate-300 mx-auto" />
-                          <h3 className="text-sm font-bold text-slate-950 font-display">No Saved Places Yet</h3>
+                          <h3 className="font-display text-sm font-bold text-slate-950">
+                            No Saved Places Yet
+                          </h3>
                           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                            Tap the heart icon on any itinerary stop to bookmark your favorites in one place.
+                            Tap the heart icon on any stop in your itinerary to bookmark your favorite
+                            spots here.
                           </p>
                         </div>
                       ) : (
-                        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-4">
+                        <div className="bg-white border border-slate-200/80 shadow-xs rounded-2xl p-5 space-y-4">
                           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <span className="text-xs font-bold text-slate-950">
+                            <span className="font-display text-sm font-bold text-slate-950">
                               Saved Places ({savedPlaces.length})
                             </span>
                             {confirmClearSaved ? (
                               <div className="flex items-center gap-2 text-xs">
-                                <span className="text-slate-500">Clear all?</span>
+                                <span className="text-slate-500">Are you sure?</span>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -935,7 +961,7 @@ export default function App() {
                                     <div className="text-xs font-mono text-slate-500 tabular-nums">
                                       {loc.suggestedTime} · {loc.duration}
                                     </div>
-                                    <h4 className="text-sm font-bold text-slate-950 mt-0.5 font-display">
+                                    <h4 className="font-display text-sm font-bold text-slate-950 mt-0.5">
                                       {loc.name}
                                     </h4>
                                   </div>
@@ -998,7 +1024,7 @@ export default function App() {
                             >
                               <span
                                 className={`w-2 h-2 rounded-full ${
-                                  isActive ? "bg-emerald-400" : getDayAccent(day.color)
+                                  isActive ? "bg-white" : getDayAccent(day.color)
                                 }`}
                               />
                               <span>Day {day.dayNumber}</span>
@@ -1044,7 +1070,7 @@ export default function App() {
                                   Day {day.dayNumber}
                                   {day.date ? ` · ${day.date}` : ""} · {dayStartLabel} → {dayEndLabel}
                                 </div>
-                                <h2 className="text-lg font-bold text-slate-950 mt-0.5 font-display">
+                                <h2 className="font-display text-lg font-bold text-slate-950 mt-0.5">
                                   {day.title}
                                 </h2>
                               </div>
@@ -1094,7 +1120,7 @@ export default function App() {
                                     {/* Stop Card */}
                                     <div
                                       onClick={() => setActiveLocation(loc)}
-                                      className={`bg-white border rounded-2xl p-4 sm:p-5 transition-all cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
+                                      className={`bg-white border rounded-2xl p-4 sm:p-5 transition-all cursor-pointer shadow-2xs ${
                                         isSelected
                                           ? "border-slate-950 ring-1 ring-slate-950/10"
                                           : "border-slate-200/80 hover:border-slate-300"
@@ -1103,9 +1129,7 @@ export default function App() {
                                       {/* Clean Unboxed Metadata Line */}
                                       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
                                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                                          <span className="font-bold text-slate-950">
-                                            {idx + 1}.
-                                          </span>
+                                          <span className="font-bold text-slate-950">{idx + 1}.</span>
                                           <span>{loc.suggestedTime}</span>
                                           {loc.isNextDay && (
                                             <span className="text-indigo-700 font-semibold font-sans">
@@ -1136,7 +1160,7 @@ export default function App() {
                                                 ? "text-rose-600 bg-rose-50"
                                                 : "text-slate-400 hover:text-rose-600 hover:bg-slate-50"
                                             }`}
-                                            title={isSaved ? "Remove from favorites" : "Save to favorites"}
+                                            title={isSaved ? "Remove from saved" : "Save place"}
                                           >
                                             <Heart className={`w-3.5 h-3.5 ${isSaved ? "fill-current" : ""}`} />
                                           </button>
@@ -1147,7 +1171,7 @@ export default function App() {
                                               handleRemoveStop(day.dayNumber, loc.name);
                                             }}
                                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-50 transition-colors"
-                                            title="Remove stop from itinerary"
+                                            title="Remove stop from route"
                                           >
                                             <Trash2 className="w-3.5 h-3.5" />
                                           </button>
@@ -1157,7 +1181,7 @@ export default function App() {
                                       {/* Title & Address */}
                                       <div className="mt-3 space-y-1">
                                         <h3
-                                          className={`text-base font-bold text-slate-950 font-display ${
+                                          className={`font-display text-base font-bold text-slate-950 ${
                                             loc.isVisited ? "line-through text-slate-500" : ""
                                           }`}
                                         >
@@ -1197,7 +1221,7 @@ export default function App() {
                                       {loc.extraPlaces && loc.extraPlaces.length > 0 && (
                                         <div className="mt-2.5 text-[11px] text-slate-500">
                                           <span className="font-semibold text-slate-700">
-                                            Bonus spots nearby:
+                                            Along the way:
                                           </span>{" "}
                                           {loc.extraPlaces.join(" · ")}
                                         </div>
@@ -1230,7 +1254,7 @@ export default function App() {
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors whitespace-nowrap"
                                           >
                                             <Compass className="w-3.5 h-3.5" />
-                                            <span>Explore Nearby</span>
+                                            <span>Nearby Spots</span>
                                           </button>
                                         </div>
 
@@ -1263,7 +1287,7 @@ export default function App() {
                                             {isReplacing ? (
                                               <>
                                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                                <span>Finding...</span>
+                                                <span>Swapping...</span>
                                               </>
                                             ) : (
                                               <>
@@ -1286,7 +1310,7 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Right Column (5 cols): Sticky Self-Contained Interactive Map */}
+                {/* Right Column (5 cols): Sticky Interactive Map */}
                 <div className={`lg:col-span-5 ${mainView === "map" ? "block" : "hidden lg:block"}`}>
                   <div className="lg:sticky lg:top-20 space-y-4">
                     {/* Mobile Day Switcher inside Map tab */}
@@ -1309,7 +1333,7 @@ export default function App() {
                           >
                             <span
                               className={`w-2 h-2 rounded-full ${
-                                isActive ? "bg-emerald-400" : getDayAccent(day.color)
+                                isActive ? "bg-white" : getDayAccent(day.color)
                               }`}
                             />
                             <span>Day {day.dayNumber}</span>
@@ -1341,21 +1365,21 @@ export default function App() {
                       onOpenExportModal={handleOpenExportModal}
                     />
 
-                    {/* Quick Jump to In-App City Research */}
+                    {/* Quick Jump to City Research */}
                     {mainView !== "research" && (
                       <button
                         type="button"
                         onClick={() => setMainView("research")}
-                        className="w-full p-4 bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl text-left flex items-center justify-between gap-3 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                        className="w-full p-4 bg-white border border-slate-200/80 hover:border-slate-300 shadow-2xs rounded-2xl text-left flex items-center justify-between gap-3 transition-colors"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <Search className="w-4 h-4 text-slate-500 shrink-0" />
                           <div className="min-w-0">
-                            <div className="text-xs font-bold text-slate-950">
-                              Research Destination &amp; Upcoming Events
+                            <div className="font-display text-xs font-bold text-slate-950">
+                              City Research &amp; Upcoming Events
                             </div>
                             <div className="text-[11px] text-slate-500 truncate">
-                              Transit, tickets, live events, and curated local sources
+                              Local transit, tickets, live events, and external sources in one place
                             </div>
                           </div>
                         </div>
@@ -1369,16 +1393,6 @@ export default function App() {
           )}
         </AnimatePresence>
       </main>
-
-      {/* Post-Generation GitHub Star Popup */}
-      <AnimatePresence>
-        {showGitHubStarModal && (
-          <GitHubStarModal
-            onClose={() => setShowGitHubStarModal(false)}
-            onDismissForever={handleDismissGitHubStarForever}
-          />
-        )}
-      </AnimatePresence>
 
       {/* Nearby Spots Modal */}
       <AnimatePresence>
@@ -1395,7 +1409,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Place Guide Modal */}
+      {/* Deep Place Guide Modal */}
       <AnimatePresence>
         {activeGuideLocation && (
           <PlaceGuideModal
@@ -1408,7 +1422,17 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Export Modal */}
+      {/* Post-Generation GitHub Star Modal */}
+      <AnimatePresence>
+        {isStarModalOpen && (
+          <GitHubStarModal
+            onClose={() => setIsStarModalOpen(false)}
+            onDismissForever={handleDismissStarModalForever}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Export Modal (KML / CSV / Clean Text / External Map Route) */}
       <AnimatePresence>
         {isExportModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -1427,16 +1451,17 @@ export default function App() {
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h3 className="text-base font-bold text-slate-950 font-display">{exportTitle}</h3>
+                  <h3 className="font-display text-base font-bold text-slate-950">{exportTitle}</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {exportLocations.length} {exportLocations.length === 1 ? "stop" : "stops"} · Download for offline use or copy as plain text.
+                    {exportLocations.length} {exportLocations.length === 1 ? "stop" : "stops"} ·
+                    Download offline map files or copy your schedule as clean text.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsExportModalOpen(false)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg"
-                  aria-label="Close"
+                  aria-label="Close export modal"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1487,7 +1512,7 @@ export default function App() {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-950 underline underline-offset-2 hover:text-slate-600"
                   >
-                    <span>Google Maps Directions</span>
+                    <span>External Navigation</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 </div>
@@ -1500,22 +1525,23 @@ export default function App() {
       {/* Offline Connectivity Banner */}
       <OfflineIndicator />
 
-      {/* Legal & Open-Source Footer */}
-      <footer className="bg-white border-t border-slate-200/80 mt-16">
+      {/* Legal Notice & Open-Source Attribution Footer */}
+      <footer className="bg-white border-t border-slate-200/80 mt-14">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-slate-950 font-display">
+                <span className="font-display text-sm font-bold text-slate-950">
                   Alper&apos;s Works
                 </span>
-                <span className="text-xs text-slate-400">·</span>
+                <span className="text-xs text-slate-300">·</span>
                 <span className="text-xs font-medium text-slate-500">
-                  Trip Planner (Open-Source Personal Project)
+                  Trip Planner &copy; {new Date().getFullYear()}
                 </span>
               </div>
-              <p className="text-xs text-slate-600">
-                Alper&apos;s Works is a completely free, non-commercial, personal open-source project shared publicly on GitHub.
+              <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
+                Alper&apos;s Works is a completely free, non-commercial, personal open-source project
+                shared openly with the community on GitHub.
               </p>
             </div>
 
@@ -1523,40 +1549,29 @@ export default function App() {
               href={GITHUB_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 transition-colors whitespace-nowrap self-start sm:self-center"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 transition-colors self-start sm:self-center shrink-0"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                className="w-4 h-4 text-slate-900"
-                aria-hidden="true"
-              >
-                <path
-                  fillRule="evenodd"
-                  clipRule="evenodd"
-                  d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-                />
-              </svg>
-              <span>View Open-Source Code on GitHub</span>
-              <ExternalLink className="w-3 h-3 text-slate-400" />
+              <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+              <span>View Open-Source Repo on GitHub</span>
+              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
             </a>
           </div>
 
-          <div className="space-y-2 text-[11px] leading-relaxed text-slate-500">
+          <div className="pt-4 border-t border-slate-100 text-[11px] text-slate-400 leading-relaxed space-y-1.5">
             <p>
-              <strong className="font-semibold text-slate-700">Disclaimer &amp; No Warranty:</strong>{" "}
-              This application is provided strictly &ldquo;as is&rdquo; and &ldquo;as available&rdquo; for
-              personal, non-commercial informational use only, without warranty of any kind, express or
-              implied, including but not limited to accuracy, completeness, reliability, or fitness for a
-              particular purpose. Suggested routes, venue details, opening hours, transit times, and event
-              listings are compiled from public open data (such as OpenStreetMap and Wikipedia) and
-              third-party sources and may change without notice. Please verify critical travel details
-              independently before making bookings or travel decisions. Alper&apos;s Works and its
-              contributors assume no responsibility or liability for any inaccuracies, omissions, schedule
-              changes, expenses, or travel disruptions arising from the use of this project.
+              <span className="font-semibold text-slate-500">Legal Disclaimer &amp; No Warranty:</span>{" "}
+              This application is provided strictly for personal, informational, and non-commercial use
+              &ldquo;as is&rdquo; and &ldquo;as available&rdquo;, without warranty of any kind, express
+              or implied. Route suggestions, opening hours, ticket prices, event dates, and map data
+              (sourced in part from OpenStreetMap, OSRM, Wikipedia, and public web sources) may be
+              incomplete or change without notice.
             </p>
-            <p className="text-slate-400">
-              &copy; {new Date().getFullYear()} Alper&apos;s Works · Free &amp; Open Source · Map data &copy; OpenStreetMap contributors.
+            <p>
+              Always verify critical travel details, transit schedules, venue hours, and safety
+              conditions independently before traveling. Alper&apos;s Works and its contributors make no
+              guarantees regarding accuracy or uptime and assume no legal responsibility or liability
+              for any losses, missed connections, schedule changes, or travel disruptions arising from
+              the use of this open-source tool.
             </p>
           </div>
         </div>

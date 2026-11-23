@@ -31,18 +31,46 @@ interface PlanFormProps {
 }
 
 const PRESET_STYLES = [
-  { id: "General Highlights", label: "Essential Highlights", desc: "Iconic landmarks and a balanced overview of the city" },
-  { id: "Food & Drink", label: "Food & Drink", desc: "Local eateries, bakeries, street food & specialty coffee" },
-  { id: "Culture & Art", label: "Culture & Arts", desc: "Museums, historic architecture, galleries & heritage" },
-  { id: "Romantic", label: "Romantic", desc: "Scenic terraces, quiet lanes & memorable evening spots" },
-  { id: "Nature & Parks", label: "Nature & Parks", desc: "Gardens, waterfront walks & green urban escapes" },
-  { id: "City Life & Nightlife", label: "City Life", desc: "Vibrant squares, indie boutiques & evening culture" },
-  { id: "Hidden Gems", label: "Hidden Gems", desc: "Off-the-beaten-path neighborhoods & local favorites" },
+  {
+    id: "General Highlights",
+    label: "General Highlights",
+    desc: "Iconic landmarks and a well-balanced city overview",
+  },
+  {
+    id: "Food & Drink",
+    label: "Food & Drink",
+    desc: "Local eateries, street food, markets, and specialty coffee",
+  },
+  {
+    id: "Culture & Art",
+    label: "Culture & Art",
+    desc: "Museums, historic architecture, galleries, and heritage sites",
+  },
+  {
+    id: "Romantic",
+    label: "Romantic",
+    desc: "Scenic terraces, quiet avenues, and atmospheric evening walks",
+  },
+  {
+    id: "Nature & Parks",
+    label: "Nature & Parks",
+    desc: "Gardens, waterfront strolls, and lush urban green spaces",
+  },
+  {
+    id: "City Life",
+    label: "City & Nightlife",
+    desc: "Lively squares, local neighborhoods, boutiques, and bars",
+  },
+  {
+    id: "Hidden Gems",
+    label: "Hidden Gems",
+    desc: "Off-the-beaten-path corners and authentic local favorites",
+  },
 ];
 
 const QUICK_HOUR_PRESETS = [
   { label: "Standard (09:00 – 22:00)", start: "09:00", end: "22:00" },
-  { label: "Full Day (09:30 – 00:00)", start: "09:30", end: "24:00" },
+  { label: "Long Day (09:30 – 00:00)", start: "09:30", end: "24:00" },
   { label: "Night Owl (10:30 – 03:00)", start: "10:30", end: "27:00" },
   { label: "All Day & Night (09:00 – 04:00)", start: "09:00", end: "28:00" },
 ];
@@ -103,6 +131,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
     daysDiff: number;
   } | null>(null);
 
+  // Destination lookup helpers
   const matchedCountryKey =
     Object.keys(DESTINATIONS).find(
       (c) => c.toLowerCase() === inputs.country.trim().toLowerCase()
@@ -254,6 +283,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
     }
   }, [inputs.arrivalDate, inputs.arrivalTime, inputs.departureDate, inputs.departureTime, inputs.planType]);
 
+  // Safe handler when start hour changes: ensure endHour stays strictly after startHour + 2h
   const handleGlobalStartChange = (newStart: string) => {
     setGlobalStartHour(newStart);
     const validEnds = getValidEndHourOptions(newStart);
@@ -264,6 +294,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
     }
   };
 
+  // Keep dayHours synced with dayCount, global hours, and pace
   const actualDaysCount = inputs.planType === "days" ? inputs.daysCount : calcSummary?.daysDiff || 3;
   useEffect(() => {
     setDayHours((prev) => {
@@ -341,19 +372,19 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="space-y-8 max-w-4xl mx-auto bg-white p-6 md:p-10 rounded-3xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_12px_32px_-16px_rgba(15,23,42,0.07)]"
+      className="space-y-8 max-w-4xl mx-auto bg-white p-6 md:p-10 rounded-2xl border border-slate-200/80 shadow-xs"
     >
-      {/* Clean Editorial Header */}
-      <div className="space-y-2.5 pb-7 border-b border-slate-100">
-        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-emerald-700">
-          Personal Itinerary &amp; Street Route Builder
+      {/* Editorial Header */}
+      <div className="space-y-2.5 pb-6 border-b border-slate-100">
+        <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+          Personal Itinerary &amp; Daily Route Studio
         </p>
-        <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-slate-950 text-balance font-display leading-[1.12]">
-          Plan every hour of your trip at your own pace
+        <h1 className="font-display text-2xl sm:text-3xl md:text-[34px] font-bold tracking-tight text-slate-950 text-balance leading-tight">
+          Plan your trip around your exact pace and hours
         </h1>
-        <p className="text-slate-500 text-sm md:text-[15px] max-w-2xl leading-relaxed">
-          Build a living day-by-day route around your flight schedule, late-night hours, walking
-          pace, accommodation, and live local events — all on one screen.
+        <p className="text-slate-500 text-sm sm:text-[15px] max-w-2xl leading-relaxed">
+          Combine flight windows, late-night schedules, walking pace, and live local events into a
+          single interactive map and editable day-by-day timeline.
         </p>
       </div>
 
@@ -368,8 +399,8 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
               <input
                 type="text"
                 required
-                placeholder="e.g., Italy, Japan, Turkey"
-                className="w-full pl-10 pr-10 h-11 bg-slate-50/80 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:border-slate-950 focus:bg-white transition-all text-sm font-medium text-slate-950 placeholder:text-slate-400"
+                placeholder="e.g., Italy, Japan, United Kingdom"
+                className="w-full pl-10 pr-10 h-11 bg-slate-50/90 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition-all text-sm font-medium text-slate-950 placeholder:text-slate-400"
                 value={inputs.country}
                 onChange={(e) => {
                   setInputs({ ...inputs, country: e.target.value });
@@ -425,7 +456,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
 
           {/* Cities */}
           <div ref={cityRef} className="space-y-1.5 relative">
-            <label className="block text-xs font-semibold text-slate-700">Cities to Explore</label>
+            <label className="block text-xs font-semibold text-slate-700">Cities to Visit</label>
             <div className="relative">
               <Navigation className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400" />
               <input
@@ -436,7 +467,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                     ? `e.g., ${countryCities.slice(0, 3).map((c) => c.name).join(", ")}`
                     : "e.g., Rome, Florence"
                 }
-                className="w-full pl-10 pr-10 h-11 bg-slate-50/80 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:border-slate-950 focus:bg-white transition-all text-sm font-medium text-slate-950 placeholder:text-slate-400"
+                className="w-full pl-10 pr-10 h-11 bg-slate-50/90 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition-all text-sm font-medium text-slate-950 placeholder:text-slate-400"
                 value={inputs.cities}
                 onChange={(e) => {
                   setInputs({ ...inputs, cities: e.target.value });
@@ -467,7 +498,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                 >
                   {!matchedCountryKey ? (
                     <div className="px-4 py-3 text-xs text-slate-500">
-                      Select a country first or type any city name directly.
+                      Select a country first, or type any city name directly.
                     </div>
                   ) : filteredCities.length > 0 ? (
                     <div className="p-1.5 space-y-0.5">
@@ -510,11 +541,12 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
           </div>
         </div>
 
-        {/* Neighborhoods & Accommodation */}
+        {/* District & Accommodation */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div ref={districtRef} className="space-y-1.5 relative">
             <label className="block text-xs font-semibold text-slate-700">
-              Neighborhoods / Districts <span className="text-slate-400 font-normal">(Optional)</span>
+              Districts / Neighborhoods{" "}
+              <span className="text-slate-400 font-normal">(Optional)</span>
             </label>
             <div className="relative">
               <Compass className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400" />
@@ -523,9 +555,9 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                 placeholder={
                   activeCities.length > 0 && availableDistricts.length > 0
                     ? `e.g., ${availableDistricts.slice(0, 3).join(", ")}`
-                    : "e.g., Trastevere, Shibuya, Le Marais"
+                    : "e.g., Trastevere, Shibuya, Soho"
                 }
-                className="w-full pl-10 pr-10 h-11 bg-slate-50/80 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:border-slate-950 focus:bg-white transition-all text-sm text-slate-950 font-medium placeholder:text-slate-400"
+                className="w-full pl-10 pr-10 h-11 bg-slate-50/90 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition-all text-sm text-slate-950 font-medium placeholder:text-slate-400"
                 value={districts}
                 onChange={(e) => {
                   setDistricts(e.target.value);
@@ -537,7 +569,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                 type="button"
                 onClick={() => setIsDistrictOpen(!isDistrictOpen)}
                 className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-                aria-label="Toggle districts list"
+                aria-label="Toggle district list"
               >
                 <ChevronDown
                   className={`w-5 h-5 transition-transform duration-150 ${isDistrictOpen ? "rotate-180" : ""}`}
@@ -583,26 +615,27 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
               )}
             </AnimatePresence>
             <p className="text-[11px] text-slate-400">
-              Focusing on specific districts keeps your daily route tightly clustered.
+              Narrowing neighborhoods keeps stops tightly clustered around those areas.
             </p>
           </div>
 
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold text-slate-700">
-              Hotel / Stay Location <span className="text-slate-400 font-normal">(Optional)</span>
+              Hotel / Stay Address{" "}
+              <span className="text-slate-400 font-normal">(Optional)</span>
             </label>
             <div className="relative">
               <Hotel className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400" />
               <input
                 type="text"
                 placeholder="e.g., Hotel Artemide, Via Nazionale"
-                className="w-full pl-10 pr-4 h-11 bg-slate-50/80 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:border-slate-950 focus:bg-white transition-all text-sm text-slate-950 placeholder:text-slate-400"
+                className="w-full pl-10 pr-4 h-11 bg-slate-50/90 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition-all text-sm text-slate-950 placeholder:text-slate-400"
                 value={inputs.accommodation}
                 onChange={(e) => setInputs({ ...inputs, accommodation: e.target.value })}
               />
             </div>
             <p className="text-[11px] text-slate-400">
-              Each morning&apos;s first stop starts conveniently close to your stay.
+              Each day begins near your accommodation for an effortless morning start.
             </p>
           </div>
         </div>
@@ -613,50 +646,53 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-950 font-display">
             <Clock className="w-4 h-4 text-slate-500" />
-            <span>Travel Dates &amp; Flight Schedule</span>
+            <span>Travel Dates &amp; Flight Times</span>
           </div>
           {calcSummary && (
             <div className="text-xs text-slate-500 font-mono tabular-nums">
-              {calcSummary.totalHours}h total · ~{calcSummary.availableHours}h net exploring · {calcSummary.daysDiff} {calcSummary.daysDiff === 1 ? "day" : "days"}
+              {calcSummary.totalHours}h total · ~{calcSummary.availableHours}h net exploration ·{" "}
+              {calcSummary.daysDiff} {calcSummary.daysDiff === 1 ? "day" : "days"}
             </div>
           )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2 p-4 bg-slate-50/80 border border-slate-200/80 rounded-2xl">
+          <div className="space-y-2 p-4 bg-slate-50/80 border border-slate-200/80 rounded-xl">
             <div className="text-xs font-semibold text-slate-700">Arrival Date &amp; Landing Time</div>
             <div className="grid grid-cols-2 gap-2.5">
               <input
                 type="date"
                 required
-                className="px-3 h-10 border border-slate-200 rounded-xl text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
+                className="px-3 h-10 border border-slate-200 rounded-lg text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
                 value={inputs.arrivalDate}
                 onChange={(e) => setInputs({ ...inputs, arrivalDate: e.target.value })}
               />
               <input
                 type="time"
                 required
-                className="px-3 h-10 border border-slate-200 rounded-xl text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
+                className="px-3 h-10 border border-slate-200 rounded-lg text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
                 value={inputs.arrivalTime}
                 onChange={(e) => setInputs({ ...inputs, arrivalTime: e.target.value })}
               />
             </div>
           </div>
 
-          <div className="space-y-2 p-4 bg-slate-50/80 border border-slate-200/80 rounded-2xl">
-            <div className="text-xs font-semibold text-slate-700">Departure Date &amp; Boarding Time</div>
+          <div className="space-y-2 p-4 bg-slate-50/80 border border-slate-200/80 rounded-xl">
+            <div className="text-xs font-semibold text-slate-700">
+              Departure Date &amp; Flight Time
+            </div>
             <div className="grid grid-cols-2 gap-2.5">
               <input
                 type="date"
                 required
-                className="px-3 h-10 border border-slate-200 rounded-xl text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
+                className="px-3 h-10 border border-slate-200 rounded-lg text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
                 value={inputs.departureDate}
                 onChange={(e) => setInputs({ ...inputs, departureDate: e.target.value })}
               />
               <input
                 type="time"
                 required
-                className="px-3 h-10 border border-slate-200 rounded-xl text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
+                className="px-3 h-10 border border-slate-200 rounded-lg text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
                 value={inputs.departureTime}
                 onChange={(e) => setInputs({ ...inputs, departureTime: e.target.value })}
               />
@@ -676,7 +712,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                   : "text-slate-600 hover:text-slate-950"
               }`}
             >
-              Match Flight Times
+              Match Flight Window
             </button>
             <button
               type="button"
@@ -687,7 +723,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                   : "text-slate-600 hover:text-slate-950"
               }`}
             >
-              Choose Day Count
+              Custom Day Count
             </button>
           </div>
 
@@ -697,7 +733,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700 font-bold hover:bg-slate-50 transition-colors"
+                  className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700 font-bold hover:bg-slate-50"
                   onClick={() =>
                     setInputs((prev) => ({ ...prev, daysCount: Math.max(1, prev.daysCount - 1) }))
                   }
@@ -709,7 +745,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                 </span>
                 <button
                   type="button"
-                  className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700 font-bold hover:bg-slate-50 transition-colors"
+                  className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700 font-bold hover:bg-slate-50"
                   onClick={() =>
                     setInputs((prev) => ({ ...prev, daysCount: Math.min(14, prev.daysCount + 1) }))
                   }
@@ -730,7 +766,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
             <span>Travel Pace</span>
           </div>
           <span className="text-xs text-slate-500 font-mono tabular-nums">
-            ~{globalTargetStops} stops / day at current pace &amp; hours
+            ~{globalTargetStops} stops / day with current hours
           </span>
         </div>
 
@@ -742,9 +778,9 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                 key={opt.id}
                 type="button"
                 onClick={() => setPace(opt.id)}
-                className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between ${
+                className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between ${
                   isActive
-                    ? "border-slate-950 bg-slate-950 text-white shadow-sm"
+                    ? "border-slate-950 bg-slate-950 text-white shadow-xs"
                     : "border-slate-200 bg-white hover:border-slate-300 text-slate-800"
                 }`}
               >
@@ -753,7 +789,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                     <span className="text-xs font-bold">{opt.label}</span>
                     <span
                       className={`text-[11px] font-mono ${
-                        isActive ? "text-emerald-400" : "text-slate-400"
+                        isActive ? "text-slate-300" : "text-slate-400"
                       }`}
                     >
                       {opt.shortLabel}
@@ -761,7 +797,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                   </div>
                   <p
                     className={`text-[11px] mt-1.5 leading-snug ${
-                      isActive ? "text-slate-300" : "text-slate-500"
+                      isActive ? "text-slate-200" : "text-slate-500"
                     }`}
                   >
                     {opt.desc}
@@ -770,7 +806,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                 <p
                   className={`text-[10px] mt-2.5 pt-2 border-t leading-snug ${
                     isActive
-                      ? "border-slate-800 text-slate-400"
+                      ? "border-slate-800 text-slate-300"
                       : "border-slate-100 text-slate-400"
                   }`}
                 >
@@ -820,11 +856,11 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-slate-700">Day Start Time</label>
+            <label className="block text-xs font-semibold text-slate-700">Morning Start Time</label>
             <select
               value={globalStartHour}
               onChange={(e) => handleGlobalStartChange(e.target.value)}
-              className="w-full px-3 h-11 border border-slate-200 rounded-xl text-sm bg-slate-50/80 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-950 text-slate-950 font-mono"
+              className="w-full px-3 h-11 border border-slate-200 rounded-xl text-sm bg-slate-50/90 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-950 text-slate-950 font-mono"
             >
               {START_HOUR_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -836,12 +872,12 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
 
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold text-slate-700">
-              Day End Time (Up to 05:00 Next Night)
+              End of Day (Up to 05:00 next night)
             </label>
             <select
               value={globalEndHour}
               onChange={(e) => setGlobalEndHour(e.target.value)}
-              className="w-full px-3 h-11 border border-slate-200 rounded-xl text-sm bg-slate-50/80 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-950 text-slate-950 font-mono"
+              className="w-full px-3 h-11 border border-slate-200 rounded-xl text-sm bg-slate-50/90 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-950 text-slate-950 font-mono"
             >
               {validGlobalEndOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -854,9 +890,10 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
 
         {isGlobalOvernight && (
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed">
-            <span className="font-semibold text-slate-950">Late-night continuation enabled:</span>{" "}
-            Your day runs continuously from {globalStartHour} until {formatExtendedHour(globalEndHour)}{" "}
-            ({globalActiveHours} hours). Past-midnight hours stay part of the same day with real late-night venues.
+            <span className="font-semibold text-slate-950">Late-night continuation active:</span>{" "}
+            Each day flows continuously from {globalStartHour} through{" "}
+            {formatExtendedHour(globalEndHour)} ({globalActiveHours}h). Hours past midnight remain
+            part of the same evening with venues genuinely open late.
           </div>
         )}
 
@@ -961,9 +998,11 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
       <div className="pt-6 border-t border-slate-100 space-y-3.5">
         <div className="flex flex-wrap justify-between items-center gap-2">
           <div>
-            <label className="block text-sm font-semibold text-slate-950 font-display">Trip Style &amp; Focus</label>
+            <label className="block text-sm font-semibold text-slate-950 font-display">
+              Trip Focus &amp; Themes
+            </label>
             <p className="text-xs text-slate-500 mt-0.5">
-              Pick one or more in order of priority — you can always adjust any day later.
+              Pick one or more themes in priority order — you can always customize any day later.
             </p>
           </div>
           <button
@@ -971,7 +1010,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
             onClick={() => setIsCustomStyleActive(!isCustomStyleActive)}
             className="text-xs text-slate-950 underline underline-offset-2 font-semibold hover:text-slate-600"
           >
-            {isCustomStyleActive ? "Back to Presets" : "Write Custom Style"}
+            {isCustomStyleActive ? "Back to Presets" : "Write Custom Theme"}
           </button>
         </div>
 
@@ -985,7 +1024,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                   key={style.id}
                   type="button"
                   onClick={() => handleStyleClick(style.id)}
-                  className={`p-3.5 rounded-2xl border text-left transition-all ${
+                  className={`p-3.5 rounded-xl border text-left transition-all ${
                     isSelected
                       ? "border-slate-950 bg-slate-50"
                       : "border-slate-200 bg-white hover:border-slate-300"
@@ -994,7 +1033,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-xs text-slate-950">{style.label}</span>
                     {isSelected && (
-                      <span className="text-[11px] font-mono font-bold text-emerald-700 tabular-nums">
+                      <span className="text-[11px] font-mono font-bold text-slate-950 tabular-nums">
                         #{styleIndex + 1}
                       </span>
                     )}
@@ -1009,13 +1048,13 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
             <input
               type="text"
               required
-              placeholder="e.g., Independent bookshops, vintage markets, brutalist architecture, and street food"
-              className="w-full px-4 h-11 bg-slate-50/80 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition-all text-sm font-medium text-slate-950"
+              placeholder="e.g., Independent bookshops, vintage markets, modernist architecture, and local street food"
+              className="w-full px-4 h-11 bg-slate-50/90 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition-all text-sm font-medium text-slate-950 placeholder:text-slate-400"
               value={customStyle}
               onChange={(e) => setCustomStyle(e.target.value)}
             />
             <p className="text-xs text-slate-400">
-              Your route will be tailored around this theme and your chosen travel pace.
+              Your route will be tailored around this theme and your chosen daily pace.
             </p>
           </div>
         )}
@@ -1024,21 +1063,21 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
       {/* Submit */}
       <div className="pt-6 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-xs text-slate-500">
-          Upcoming local events and transit insights for your dates are scanned automatically.
+          Upcoming local events and practical transit insights for your dates are gathered automatically.
         </p>
         <button
           type="submit"
           disabled={isLoading}
-          className="w-full sm:w-auto px-7 py-3.5 bg-slate-950 hover:bg-slate-800 text-white font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shadow-sm"
+          className="w-full sm:w-auto px-7 py-3 bg-slate-950 hover:bg-slate-800 text-white font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shadow-xs"
         >
           {isLoading ? (
             <>
               <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-              <span>Building Your Itinerary...</span>
+              <span>Building Your Route &amp; Events...</span>
             </>
           ) : (
             <>
-              <span>Generate My Itinerary</span>
+              <span>Build My Itinerary</span>
               <ArrowRight className="w-4 h-4" />
             </>
           )}

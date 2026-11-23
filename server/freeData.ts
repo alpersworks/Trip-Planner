@@ -1,5 +1,5 @@
-// 100% Free, Zero-API-Key Open Data Providers (Komoot Photon / OpenStreetMap + English Wikipedia REST API)
-// Keeps high-frequency "Explore Nearby" and "Place Guide" requests completely free of API quota usage.
+// 100% Free, Zero-API-Key Open Data Providers (Komoot Photon + OpenStreetMap Overpass + Wikipedia REST API)
+// Keeps high-frequency "Nearby Spots" and "Place Guide" requests completely free of API quota usage.
 
 export interface FreeNearbyPlace {
   name: string;
@@ -34,7 +34,8 @@ function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number)
 }
 
 function formatDistanceLabel(meters: number, isFuel: boolean): string {
-  const rounded = meters < 1000 ? `${Math.round(meters / 10) * 10}m` : `${(meters / 1000).toFixed(1)} km`;
+  const rounded =
+    meters < 1000 ? `${Math.round(meters / 10) * 10}m` : `${(meters / 1000).toFixed(1)} km`;
   if (isFuel || meters > 1800) {
     const driveMins = Math.max(2, Math.round(meters / 450));
     return `${rounded}, ~${driveMins} min drive`;
@@ -82,12 +83,18 @@ function defaultDurationForCategory(category: string): string {
   }
 }
 
-function formatOsmAddress(tags: Record<string, string>, fallbackCity?: string, fallbackCountry?: string): string {
+function formatOsmAddress(
+  tags: Record<string, string>,
+  fallbackCity?: string,
+  fallbackCountry?: string
+): string {
   const street = [tags["addr:street"], tags["addr:housenumber"]].filter(Boolean).join(" ");
   const district = tags["addr:suburb"] || tags["addr:district"] || tags["addr:neighbourhood"];
   const city = tags["addr:city"] || fallbackCity;
   const parts = [street, district, city, fallbackCountry].filter(Boolean);
-  return parts.length > 0 ? parts.join(", ") : [fallbackCity, fallbackCountry].filter(Boolean).join(", ");
+  return parts.length > 0
+    ? parts.join(", ")
+    : [fallbackCity, fallbackCountry].filter(Boolean).join(", ");
 }
 
 function describeOsmPlace(tags: Record<string, string>, category: string): string {
@@ -102,30 +109,38 @@ function describeOsmPlace(tags: Record<string, string>, category: string): strin
     bits.push(`Hours: ${tags.opening_hours}`);
   }
   if (tags.outdoor_seating === "yes") {
-    bits.push("Outdoor seating available");
+    bits.push("Outdoor seating");
   }
   if (tags.takeaway === "yes") {
-    bits.push("Takeaway friendly");
+    bits.push("Takeaway available");
   }
   if (bits.length > 0) {
     return bits.join(" · ");
   }
 
   const fallbackByCategory: Record<string, string> = {
-    restoran: "Verified local restaurant in the neighborhood.",
-    cafe: "Nearby café spot for coffee or a quick break.",
-    atistirmalik: "Local bakery, dessert, or street-food stop.",
-    bar: "Nearby bar or lounge for evening drinks.",
+    restoran: "Verified local restaurant in the area.",
+    cafe: "Nearby cafe ideal for coffee and a short break.",
+    atistirmalik: "Quick stop for gelato, bakery treats, or street food.",
+    bar: "Nearby spot for evening drinks and nightlife.",
     sinema: "Nearby cinema or performing arts venue.",
     benzinlik: "Nearby fuel station.",
   };
   return fallbackByCategory[category] || "Verified nearby place on OpenStreetMap.";
 }
 
-function getPhotonConfig(category: string): { defaultQuery: string; osmTags: string[]; deltaDeg: number } {
+function getPhotonConfig(category: string): {
+  defaultQuery: string;
+  osmTags: string[];
+  deltaDeg: number;
+} {
   switch (category) {
     case "restoran":
-      return { defaultQuery: "restaurant", osmTags: ["amenity:restaurant", "amenity:fast_food"], deltaDeg: 0.025 };
+      return {
+        defaultQuery: "restaurant",
+        osmTags: ["amenity:restaurant", "amenity:fast_food"],
+        deltaDeg: 0.025,
+      };
     case "cafe":
       return { defaultQuery: "cafe", osmTags: ["amenity:cafe", "shop:coffee"], deltaDeg: 0.025 };
     case "atistirmalik":
@@ -135,9 +150,17 @@ function getPhotonConfig(category: string): { defaultQuery: string; osmTags: str
         deltaDeg: 0.025,
       };
     case "bar":
-      return { defaultQuery: "bar pub", osmTags: ["amenity:bar", "amenity:pub", "amenity:nightclub"], deltaDeg: 0.03 };
+      return {
+        defaultQuery: "bar pub",
+        osmTags: ["amenity:bar", "amenity:pub", "amenity:nightclub"],
+        deltaDeg: 0.03,
+      };
     case "sinema":
-      return { defaultQuery: "cinema", osmTags: ["amenity:cinema", "amenity:theatre"], deltaDeg: 0.05 };
+      return {
+        defaultQuery: "cinema",
+        osmTags: ["amenity:cinema", "amenity:theatre"],
+        deltaDeg: 0.05,
+      };
     case "benzinlik":
       return { defaultQuery: "petrol", osmTags: ["amenity:fuel"], deltaDeg: 0.06 };
     default:
@@ -180,7 +203,7 @@ async function fetchNearbyFromPhoton(params: {
     const res = await fetch(`https://photon.komoot.io/api/?${qs.toString()}`, {
       headers: {
         Accept: "application/json",
-        "User-Agent": "TripPlanner/1.0 (AlpersWorks)",
+        "User-Agent": "TripPlannerAlpersWorks/1.0",
       },
       signal: controller.signal,
     });
@@ -211,7 +234,12 @@ async function fetchNearbyFromPhoton(params: {
       if (meters > maxMeters) continue;
 
       const street = [props.street, props.housenumber].filter(Boolean).join(" ");
-      const addressParts = [street, props.locality || props.district, props.city || city, props.country || country].filter(Boolean);
+      const addressParts = [
+        street,
+        props.locality || props.district,
+        props.city || city,
+        props.country || country,
+      ].filter(Boolean);
       const osmLabel = props.osm_value ? String(props.osm_value).replace(/_/g, " ") : "";
 
       candidates.push({
@@ -280,7 +308,7 @@ export async function fetchFreeNearbyFromOSM(params: {
       headers: {
         Accept: "application/json",
         "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        "User-Agent": "TripPlanner/1.0 (AlpersWorks)",
+        "User-Agent": "TripPlannerAlpersWorks/1.0",
       },
       body: `data=${encodeURIComponent(overpassQuery)}`,
       signal: controller.signal,
@@ -363,7 +391,7 @@ export async function fetchFreeNearbyFromOSM(params: {
       places: topPlaces,
       sources: [
         {
-          title: "OpenStreetMap Live Data",
+          title: "OpenStreetMap Live Map Data",
           uri: `https://www.openstreetmap.org/#map=16/${lat.toFixed(5)}/${lng.toFixed(5)}`,
         },
       ],
@@ -386,7 +414,7 @@ async function searchWikipediaSummary(
       searchTerm
     )}&srlimit=1&format=json&utf8=1`;
     const searchRes = await fetch(searchUrl, {
-      headers: { "User-Agent": "TripPlanner/1.0 (AlpersWorks)" },
+      headers: { "User-Agent": "TripPlannerAlpersWorks/1.0" },
       signal: controller.signal,
     });
     if (!searchRes.ok) {
@@ -404,7 +432,7 @@ async function searchWikipediaSummary(
       topHit.title.replace(/ /g, "_")
     )}`;
     const sumRes = await fetch(summaryUrl, {
-      headers: { "User-Agent": "TripPlanner/1.0 (AlpersWorks)" },
+      headers: { "User-Agent": "TripPlannerAlpersWorks/1.0" },
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
@@ -443,7 +471,7 @@ async function fetchOsmDetailsForPoint(lat?: number, lng?: number, name?: string
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        "User-Agent": "TripPlanner/1.0 (AlpersWorks)",
+        "User-Agent": "TripPlannerAlpersWorks/1.0",
       },
       body: `data=${encodeURIComponent(q)}`,
       signal: controller.signal,
@@ -515,6 +543,11 @@ export async function fetchFreePlaceGuide(params: {
     });
   }
 
+  const isStartNote =
+    !transportFromPrev ||
+    transportFromPrev === "Start of day" ||
+    transportFromPrev === "Güne başlangıç";
+
   return {
     summary: enWiki.extract || description || "",
     openingHours: osmTags?.opening_hours
@@ -528,15 +561,12 @@ export async function fetchFreePlaceGuide(params: {
         : "Varies by season / ticket type",
     highlights: highlights.slice(0, 4),
     foodOrDrinkTips:
-      "Use the 'Explore Nearby' button on this stop card to browse cafés, bakeries, and restaurants within walking distance.",
-    gettingThere:
-      transportFromPrev &&
-      transportFromPrev !== "Start of day" &&
-      transportFromPrev !== "Güne başlangıç"
-        ? `${transportFromPrev} (${params.address || [city, country].filter(Boolean).join(", ")})`
-        : params.address || [city, country].filter(Boolean).join(", "),
+      "Use the 'Nearby Spots' button on this stop card to browse cafés, desserts, and restaurants right around the corner.",
+    gettingThere: !isStartNote
+      ? `${transportFromPrev} (${params.address || [city, country].filter(Boolean).join(", ")})`
+      : params.address || [city, country].filter(Boolean).join(", "),
     bestTimeToVisit:
-      "Early mornings or late afternoons near sunset generally offer the lightest crowds and best light.",
+      "Early mornings or late afternoons near sunset typically offer smaller crowds and better light.",
     sources,
   };
 }
