@@ -1,0 +1,6 @@
+{
+  "name": "Tatil Planlayıcısı",
+  "description": "Uçuş saatlerinize, konaklama lokasyonunuza ve kişisel tercihlerinize göre optimize edilmiş, gün gün rota ve alternatifler sunan akıllı tatil planlama uygulaması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
