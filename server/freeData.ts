@@ -1,5 +1,5 @@
-// 100% Free, Zero-API-Key Open Data Providers (OpenStreetMap Overpass + Wikipedia REST API)
-// Keeps high-frequency "Çevreyi Keşfet" and "Mekan Rehberi" requests completely free of API quota usage.
+// 100% Free, Zero-API-Key Open Data Providers (Komoot Photon / OpenStreetMap + English Wikipedia REST API)
+// Keeps high-frequency "Explore Nearby" and "Place Guide" requests completely free of API quota usage.
 
 export interface FreeNearbyPlace {
   name: string;
@@ -37,10 +37,10 @@ function formatDistanceLabel(meters: number, isFuel: boolean): string {
   const rounded = meters < 1000 ? `${Math.round(meters / 10) * 10}m` : `${(meters / 1000).toFixed(1)} km`;
   if (isFuel || meters > 1800) {
     const driveMins = Math.max(2, Math.round(meters / 450));
-    return `${rounded}, ~${driveMins} dk sürüş`;
+    return `${rounded}, ~${driveMins} min drive`;
   }
   const walkMins = Math.max(1, Math.round(meters / 75));
-  return `${rounded}, ~${walkMins} dk yürüyüş`;
+  return `${rounded}, ~${walkMins} min walk`;
 }
 
 function buildOverpassCategoryFilter(category: string, radius: number, lat: number, lng: number): string {
@@ -66,19 +66,19 @@ function buildOverpassCategoryFilter(category: string, radius: number, lat: numb
 function defaultDurationForCategory(category: string): string {
   switch (category) {
     case "restoran":
-      return "1 Saat";
+      return "1 hr";
     case "cafe":
-      return "45 Dakika";
+      return "45 min";
     case "atistirmalik":
-      return "20 Dakika";
+      return "20 min";
     case "bar":
-      return "1.5 Saat";
+      return "1.5 hrs";
     case "sinema":
-      return "2 Saat";
+      return "2 hrs";
     case "benzinlik":
-      return "10 Dakika";
+      return "10 min";
     default:
-      return "45 Dakika";
+      return "45 min";
   }
 }
 
@@ -96,30 +96,30 @@ function describeOsmPlace(tags: Record<string, string>, category: string): strin
     bits.push(tags.brand);
   }
   if (tags.cuisine) {
-    bits.push(`Mutfak: ${tags.cuisine.replace(/;/g, ", ").replace(/_/g, " ")}`);
+    bits.push(`Cuisine: ${tags.cuisine.replace(/;/g, ", ").replace(/_/g, " ")}`);
   }
   if (tags.opening_hours) {
-    bits.push(`Saatler: ${tags.opening_hours}`);
+    bits.push(`Hours: ${tags.opening_hours}`);
   }
   if (tags.outdoor_seating === "yes") {
-    bits.push("Açık alan oturma mevcut");
+    bits.push("Outdoor seating available");
   }
   if (tags.takeaway === "yes") {
-    bits.push("Gel-al uygun");
+    bits.push("Takeaway friendly");
   }
   if (bits.length > 0) {
     return bits.join(" · ");
   }
 
   const fallbackByCategory: Record<string, string> = {
-    restoran: "Bölgede doğrulanmış yerel restoran.",
-    cafe: "Mola ve kahve için yakındaki kafe noktası.",
-    atistirmalik: "Hızlı tatlı, fırın veya sokak lezzeti durağı.",
-    bar: "Akşam içeceği ve sosyalleşme için yakındaki mekan.",
-    sinema: "Yakındaki sinema veya sahne sanatları salonu.",
-    benzinlik: "Yakındaki akaryakıt istasyonu.",
+    restoran: "Verified local restaurant in the neighborhood.",
+    cafe: "Nearby café spot for coffee or a quick break.",
+    atistirmalik: "Local bakery, dessert, or street-food stop.",
+    bar: "Nearby bar or lounge for evening drinks.",
+    sinema: "Nearby cinema or performing arts venue.",
+    benzinlik: "Nearby fuel station.",
   };
-  return fallbackByCategory[category] || "Haritada doğrulanmış yakın mekan.";
+  return fallbackByCategory[category] || "Verified nearby place on OpenStreetMap.";
 }
 
 function getPhotonConfig(category: string): { defaultQuery: string; osmTags: string[]; deltaDeg: number } {
@@ -180,7 +180,7 @@ async function fetchNearbyFromPhoton(params: {
     const res = await fetch(`https://photon.komoot.io/api/?${qs.toString()}`, {
       headers: {
         Accept: "application/json",
-        "User-Agent": "TatilPlanlayicisi/1.0",
+        "User-Agent": "TripPlanner/1.0 (AlpersWorks)",
       },
       signal: controller.signal,
     });
@@ -217,7 +217,7 @@ async function fetchNearbyFromPhoton(params: {
       candidates.push({
         name,
         description: osmLabel
-          ? `OpenStreetMap üzerinde doğrulanmış ${osmLabel} noktası (${props.locality || props.district || city || "yakın çevre"}).`
+          ? `Verified ${osmLabel} on OpenStreetMap (${props.locality || props.district || city || "nearby"}).`
           : describeOsmPlace({}, category),
         distance: formatDistanceLabel(meters, category === "benzinlik"),
         address: addressParts.join(", "),
@@ -235,7 +235,7 @@ async function fetchNearbyFromPhoton(params: {
       places: candidates.slice(0, 5).map(({ _meters, ...p }) => p),
       sources: [
         {
-          title: "OpenStreetMap / Photon Canlı Harita Verisi",
+          title: "OpenStreetMap / Photon Live Map Data",
           uri: `https://www.openstreetmap.org/#map=16/${lat.toFixed(5)}/${lng.toFixed(5)}`,
         },
       ],
@@ -280,7 +280,7 @@ export async function fetchFreeNearbyFromOSM(params: {
       headers: {
         Accept: "application/json",
         "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        "User-Agent": "TatilPlanlayicisi/1.0",
+        "User-Agent": "TripPlanner/1.0 (AlpersWorks)",
       },
       body: `data=${encodeURIComponent(overpassQuery)}`,
       signal: controller.signal,
@@ -363,7 +363,7 @@ export async function fetchFreeNearbyFromOSM(params: {
       places: topPlaces,
       sources: [
         {
-          title: "OpenStreetMap Canlı Harita Verisi",
+          title: "OpenStreetMap Live Data",
           uri: `https://www.openstreetmap.org/#map=16/${lat.toFixed(5)}/${lng.toFixed(5)}`,
         },
       ],
@@ -375,7 +375,7 @@ export async function fetchFreeNearbyFromOSM(params: {
 }
 
 async function searchWikipediaSummary(
-  lang: "tr" | "en",
+  lang: "en",
   searchTerm: string
 ): Promise<{ title: string; extract: string; url: string } | null> {
   const controller = new AbortController();
@@ -386,7 +386,7 @@ async function searchWikipediaSummary(
       searchTerm
     )}&srlimit=1&format=json&utf8=1`;
     const searchRes = await fetch(searchUrl, {
-      headers: { "User-Agent": "TatilPlanlayicisi/1.0" },
+      headers: { "User-Agent": "TripPlanner/1.0 (AlpersWorks)" },
       signal: controller.signal,
     });
     if (!searchRes.ok) {
@@ -404,7 +404,7 @@ async function searchWikipediaSummary(
       topHit.title.replace(/ /g, "_")
     )}`;
     const sumRes = await fetch(summaryUrl, {
-      headers: { "User-Agent": "TatilPlanlayicisi/1.0" },
+      headers: { "User-Agent": "TripPlanner/1.0 (AlpersWorks)" },
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
@@ -443,7 +443,7 @@ async function fetchOsmDetailsForPoint(lat?: number, lng?: number, name?: string
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        "User-Agent": "TatilPlanlayicisi/1.0",
+        "User-Agent": "TripPlanner/1.0 (AlpersWorks)",
       },
       body: `data=${encodeURIComponent(q)}`,
       signal: controller.signal,
@@ -481,14 +481,12 @@ export async function fetchFreePlaceGuide(params: {
     params;
 
   const queryWithCity = [name, city].filter(Boolean).join(" ");
-  const [trWiki, osmTags] = await Promise.all([
-    searchWikipediaSummary("tr", queryWithCity),
+  const [enWiki, osmTags] = await Promise.all([
+    searchWikipediaSummary("en", queryWithCity),
     fetchOsmDetailsForPoint(lat, lng, name),
   ]);
 
-  // Only treat free Wikipedia lookup as a complete hit when we get a genuine Turkish Wikipedia article
-  // (keeps the entire guide cleanly in Turkish without mixing languages)
-  if (!trWiki) {
+  if (!enWiki) {
     return null;
   }
 
@@ -496,21 +494,21 @@ export async function fetchFreePlaceGuide(params: {
   if (anecdote) highlights.push(anecdote);
   if (practicalTip) highlights.push(practicalTip);
   if (osmTags?.cuisine) {
-    highlights.push(`Öne çıkan mutfak / tür: ${String(osmTags.cuisine).replace(/;/g, ", ")}`);
+    highlights.push(`Featured cuisine / style: ${String(osmTags.cuisine).replace(/;/g, ", ")}`);
   }
   if (osmTags?.wheelchair === "yes") {
-    highlights.push("Tekerlekli sandalye erişimine uygun.");
+    highlights.push("Wheelchair accessible.");
   }
 
   const sources: { title: string; uri: string }[] = [
-    { title: `Vikipedi — ${trWiki.title}`, uri: trWiki.url },
+    { title: `Wikipedia — ${enWiki.title}`, uri: enWiki.url },
   ];
   if (osmTags?.website && /^https?:\/\//i.test(String(osmTags.website))) {
-    sources.push({ title: "Resmi Web Sitesi", uri: String(osmTags.website) });
+    sources.push({ title: "Official Website", uri: String(osmTags.website) });
   }
   if (typeof lat === "number" && typeof lng === "number" && (lat !== 0 || lng !== 0)) {
     sources.push({
-      title: "OpenStreetMap Konum Detayı",
+      title: "OpenStreetMap Location Details",
       uri: `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lng.toFixed(5)}#map=17/${lat.toFixed(
         5
       )}/${lng.toFixed(5)}`,
@@ -518,25 +516,27 @@ export async function fetchFreePlaceGuide(params: {
   }
 
   return {
-    summary: trWiki.extract || description || "",
+    summary: enWiki.extract || description || "",
     openingHours: osmTags?.opening_hours
       ? String(osmTags.opening_hours)
-      : "Ziyaret öncesi resmi siteden güncel saatleri doğrulayabilirsiniz.",
+      : "Verify current opening hours on the official website before visiting.",
     estimatedCost:
       osmTags?.fee === "no"
-        ? "Ücretsiz giriş"
+        ? "Free entry"
         : osmTags?.charge
         ? String(osmTags.charge)
-        : "Döneme göre değişken",
+        : "Varies by season / ticket type",
     highlights: highlights.slice(0, 4),
     foodOrDrinkTips:
-      "Hemen yakınındaki kafe, tatlıcı ve restoranları kart üzerindeki 'Çevreyi Keşfet' butonuyla ücretsiz listeleyebilirsin.",
+      "Use the 'Explore Nearby' button on this stop card to browse cafés, bakeries, and restaurants within walking distance.",
     gettingThere:
-      transportFromPrev && transportFromPrev !== "Güne başlangıç"
+      transportFromPrev &&
+      transportFromPrev !== "Start of day" &&
+      transportFromPrev !== "Güne başlangıç"
         ? `${transportFromPrev} (${params.address || [city, country].filter(Boolean).join(", ")})`
         : params.address || [city, country].filter(Boolean).join(", "),
     bestTimeToVisit:
-      "Kalabalığı azaltmak için sabah erken saatler veya gün batımına yakın saatler genellikle en rahat zamanlardır.",
+      "Early mornings or late afternoons near sunset generally offer the lightest crowds and best light.",
     sources,
   };
 }

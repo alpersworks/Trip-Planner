@@ -53,7 +53,7 @@ const TILE_LAYERS: Record<
     maxZoom: 19,
   },
   satellite: {
-    label: "Uydu",
+    label: "Satellite",
     url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
     attribution: "&copy; Esri World Imagery",
     maxZoom: 18,
@@ -406,7 +406,7 @@ export default function InteractiveMap({
           type="button"
           onClick={cycleTileStyle}
           className="px-2.5 py-1.5 bg-white/95 hover:bg-white text-slate-800 rounded-lg shadow-sm border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-          title="Ücretsiz harita katmanını değiştir (OpenStreetMap / Modern / Uydu)"
+          title="Switch map layer (OpenStreetMap / Modern / Satellite)"
         >
           <Layers className="w-3.5 h-3.5 text-slate-600" />
           <span>{TILE_LAYERS[tileStyle].label}</span>
@@ -415,7 +415,7 @@ export default function InteractiveMap({
           type="button"
           onClick={() => mapRef.current?.zoomIn()}
           className="p-2 bg-white/95 hover:bg-white text-slate-700 rounded-lg shadow-sm border border-slate-200 flex items-center justify-center"
-          title="Yakınlaştır"
+          title="Zoom in"
         >
           <ZoomIn className="w-3.5 h-3.5" />
         </button>
@@ -423,7 +423,7 @@ export default function InteractiveMap({
           type="button"
           onClick={() => mapRef.current?.zoomOut()}
           className="p-2 bg-white/95 hover:bg-white text-slate-700 rounded-lg shadow-sm border border-slate-200 flex items-center justify-center"
-          title="Uzaklaştır"
+          title="Zoom out"
         >
           <ZoomOut className="w-3.5 h-3.5" />
         </button>
@@ -431,7 +431,7 @@ export default function InteractiveMap({
           type="button"
           onClick={handleFitBounds}
           className="p-2 bg-white/95 hover:bg-white text-slate-700 rounded-lg shadow-sm border border-slate-200 flex items-center justify-center"
-          title="Tüm durakları sığdır"
+          title="Fit all stops"
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>

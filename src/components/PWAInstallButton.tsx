@@ -7,7 +7,6 @@ export const PWAInstallButton: React.FC = () => {
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  // Already running as an installed app on phone home screen
   if (isInstalled) {
     return null;
   }
@@ -35,16 +34,16 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={handlePrimaryClick}
-        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 transition-colors whitespace-nowrap shrink-0"
-        title="Samsung / Android telefonuna uygulama olarak kur"
+        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+        title="Install Trip Planner on your phone"
       >
         {isInstallable ? (
           <Download className="w-3.5 h-3.5 text-emerald-600" />
         ) : (
-          <Smartphone className="w-3.5 h-3.5 text-slate-600" />
+          <Smartphone className="w-3.5 h-3.5 text-slate-500" />
         )}
-        <span className="hidden sm:inline">Telefona Kur</span>
-        <span className="sm:hidden">Kur</span>
+        <span className="hidden sm:inline">Install App</span>
+        <span className="sm:hidden">Install</span>
       </button>
 
       {showGuide && (
@@ -54,23 +53,23 @@ export const PWAInstallButton: React.FC = () => {
               <div className="flex items-center gap-3">
                 <img
                   src="/pwa-192x192.png"
-                  alt="Tatil Planlayıcısı"
+                  alt="Trip Planner"
                   className="w-11 h-11 rounded-xl border border-slate-200 shrink-0"
                 />
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Telefonuna Uygulama Olarak Kur
+                  <h3 className="text-base font-bold text-slate-950 font-display">
+                    Install on Your Phone
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Ana ekranına ekle, tam ekran uygulama gibi kullan.
+                    Add to your home screen for a full-screen mobile experience.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg"
-                aria-label="Kapat"
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -83,10 +82,10 @@ export const PWAInstallButton: React.FC = () => {
                   const ok = await install();
                   if (ok) setShowGuide(false);
                 }}
-                className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-sm font-semibold transition-colors"
               >
                 <Download className="w-4 h-4 text-emerald-400" />
-                <span>Tek Dokunuşla Yükle</span>
+                <span>Install with One Tap</span>
               </button>
             )}
 
@@ -98,19 +97,18 @@ export const PWAInstallButton: React.FC = () => {
                 </div>
                 <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
                   <li>
-                    Alt çubuktaki <strong>Paylaş</strong> simgesine dokun.
+                    Tap the <strong>Share</strong> icon in the bottom toolbar.
                   </li>
                   <li>
-                    Aşağı kaydır ve <strong>Ana Ekrana Ekle</strong> seçeneğine dokun.
+                    Scroll down and select <strong>Add to Home Screen</strong>.
                   </li>
                   <li>
-                    Sağ üstten <strong>Ekle</strong> diyerek tamamla.
+                    Tap <strong>Add</strong> in the top-right corner to finish.
                   </li>
                 </ol>
               </div>
             ) : (
               <div className="space-y-3">
-                {/* Samsung / Android Chrome */}
                 <div
                   className={`rounded-xl border p-4 space-y-2 text-xs text-slate-700 ${
                     !isSamsungBrowser
@@ -119,22 +117,21 @@ export const PWAInstallButton: React.FC = () => {
                   }`}
                 >
                   <div className="font-bold text-slate-900">
-                    Samsung / Android — Google Chrome
+                    Android / Samsung — Google Chrome
                   </div>
                   <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
                     <li>
-                      Bu sayfayı Samsung telefonunda <strong>Chrome</strong> ile aç.
+                      Open this page in <strong>Chrome</strong> on your phone.
                     </li>
                     <li>
-                      Sağ üstteki <strong>⋮ (Üç Nokta)</strong> menüsüne dokun.
+                      Tap the <strong>⋮ (More)</strong> menu in the top-right corner.
                     </li>
                     <li>
-                      <strong>Uygulamayı yükle</strong> veya <strong>Ana ekrana ekle</strong> seçeneğine basıp <strong>Yükle</strong> de.
+                      Select <strong>Install app</strong> or <strong>Add to Home screen</strong>, then tap <strong>Install</strong>.
                     </li>
                   </ol>
                 </div>
 
-                {/* Samsung Internet Browser */}
                 <div
                   className={`rounded-xl border p-4 space-y-2 text-xs text-slate-700 ${
                     isSamsungBrowser
@@ -143,27 +140,26 @@ export const PWAInstallButton: React.FC = () => {
                   }`}
                 >
                   <div className="font-bold text-slate-900">
-                    Samsung Internet Tarayıcısı
+                    Samsung Internet Browser
                   </div>
                   <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
                     <li>
-                      Adres çubuğundaki <strong>İndir (↓)</strong> simgesine veya sağ alttaki <strong>☰ Menü</strong> butonuna dokun.
+                      Tap the <strong>Download (↓)</strong> icon in the address bar or the <strong>☰ Menu</strong> button at the bottom-right.
                     </li>
                     <li>
-                      <strong>Sayfayı şuraya ekle</strong> → <strong>Ana ekran</strong> seçeneğini seç.
+                      Choose <strong>Add page to</strong> → <strong>Home screen</strong>.
                     </li>
                     <li>
-                      Uygulama ikonu doğrudan Samsung ana ekranına eklenecektir.
+                      The app icon will be added directly to your home screen.
                     </li>
                   </ol>
                 </div>
               </div>
             )}
 
-            {/* Quick copy link to send from PC to Samsung phone */}
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
               <span className="text-[11px] text-slate-500">
-                Bilgisayardaysan linki kopyalayıp telefonuna gönder:
+                On desktop? Copy the link to open it on your phone:
               </span>
               <button
                 type="button"
@@ -173,12 +169,12 @@ export const PWAInstallButton: React.FC = () => {
                 {copiedUrl ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Kopyalandı</span>
+                    <span>Copied</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-3.5 h-3.5" />
-                    <span>Linki Kopyala</span>
+                    <span>Copy Link</span>
                   </>
                 )}
               </button>

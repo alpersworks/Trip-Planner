@@ -20,13 +20,13 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Tatil Planlayıcısı',
-          short_name: 'Tatil Planı',
+          name: 'Trip Planner',
+          short_name: 'TripPlan',
           description:
-            'Uçuş saatlerinize, gezi temponuza ve konaklama lokasyonunuza göre gün gün optimize edilmiş kişisel tatil planlama uygulaması.',
-          lang: 'tr',
+            'Day-by-day travel itinerary planner tailored to your flight times, travel pace, and accommodation.',
+          lang: 'en',
           theme_color: '#0f172a',
-          background_color: '#121d31',
+          background_color: '#0f172a',
           display: 'standalone',
           start_url: '/',
           scope: '/',

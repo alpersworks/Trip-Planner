@@ -77,7 +77,7 @@ export function createRateLimiter(options: {
       return res.status(429).json({
         error:
           message ||
-          `Çok fazla istek gönderildi. Ücretsiz kotayı korumak için lütfen ${retryAfterSec} saniye bekleyip tekrar deneyin.`,
+          `Too many requests. Please wait ${retryAfterSec} seconds before trying again.`,
       });
     }
 

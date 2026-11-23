@@ -31,12 +31,12 @@ const CATEGORIES: {
   stopCategory: StopCategory;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: "cafe", label: "Kafe", stopCategory: "kafe", icon: Coffee },
-  { id: "atistirmalik", label: "Tatlı & Sokak", stopCategory: "atistirmalik", icon: IceCream },
-  { id: "restoran", label: "Restoran", stopCategory: "yemek", icon: Utensils },
-  { id: "bar", label: "Bar & Gece", stopCategory: "gece", icon: Wine },
-  { id: "sinema", label: "Sinema & Sahne", stopCategory: "sinema", icon: Film },
-  { id: "benzinlik", label: "Benzinlik", stopCategory: "gezi", icon: Fuel },
+  { id: "cafe", label: "Café", stopCategory: "kafe", icon: Coffee },
+  { id: "atistirmalik", label: "Treats", stopCategory: "atistirmalik", icon: IceCream },
+  { id: "restoran", label: "Dining", stopCategory: "yemek", icon: Utensils },
+  { id: "bar", label: "Bars", stopCategory: "gece", icon: Wine },
+  { id: "sinema", label: "Cinema", stopCategory: "sinema", icon: Film },
+  { id: "benzinlik", label: "Fuel", stopCategory: "gezi", icon: Fuel },
 ];
 
 export default function NearbySpots({
@@ -83,13 +83,13 @@ export default function NearbySpots({
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Yakın mekanlar alınırken hata oluştu.");
+        throw new Error(data.error || "Unable to fetch nearby places.");
       }
 
       setSpots(data.places || []);
       setSources(data.sources || []);
     } catch (err: any) {
-      setError(err.message || "Bir hata oluştu.");
+      setError(err.message || "Something went wrong.");
     } finally {
       setIsLoading(false);
     }
@@ -107,8 +107,8 @@ export default function NearbySpots({
     const newLoc: LocationDetails = {
       name: spot.name,
       description: spot.description,
-      anecdote: `${location.name} yakınında keşfedilen mekan.`,
-      duration: spot.estimatedDuration || "45 Dakika",
+      anecdote: `Discovered near ${location.name}.`,
+      duration: spot.estimatedDuration || "45 min",
       lat: spot.lat || location.lat,
       lng: spot.lng || location.lng,
       suggestedTime: location.suggestedTime,
@@ -125,19 +125,19 @@ export default function NearbySpots({
   const getPlaceholder = (catId: string) => {
     switch (catId) {
       case "bar":
-        return "Örn: sakin kokteyl bar, canlı caz, pub...";
+        return "e.g., cozy cocktail bar, live jazz, craft pub...";
       case "cafe":
-        return "Örn: sakin çalışma kafesi, 3. nesil kahveci, fırın...";
+        return "e.g., quiet coffee shop, specialty espresso, bakery...";
       case "atistirmalik":
-        return "Örn: artisan dondurma, yerel tatlıcı, sokak lezzeti...";
+        return "e.g., artisan gelato, local pastry, street food...";
       case "restoran":
-        return "Örn: yerel lokanta, deniz ürünleri, hızlı yemek...";
+        return "e.g., local bistro, seafood, quick lunch...";
       case "sinema":
-        return "Örn: bağımsız sinema, açık hava sineması, tiyatro...";
+        return "e.g., indie cinema, open-air theater, arts center...";
       case "benzinlik":
-        return "Örn: Shell, Opet, 7/24 marketli istasyon...";
+        return "e.g., 24/7 station, highway stop...";
       default:
-        return "Aradığın özel tarz veya mekan adını yaz...";
+        return "Filter by vibe, cuisine, or venue name...";
     }
   };
 
@@ -165,26 +165,26 @@ export default function NearbySpots({
         transition={{ duration: 0.18 }}
         className="bg-white border border-slate-200 text-slate-900 rounded-2xl shadow-2xl relative w-full max-w-2xl max-h-[86vh] overflow-hidden flex flex-col z-50"
       >
-        {/* Header */}
         <div className="p-5 border-b border-slate-100 flex justify-between items-start gap-4">
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-slate-500">Yakın Çevre Keşfi</div>
-            <h3 className="text-base font-bold text-slate-900 truncate mt-0.5">{location.name}</h3>
+            <div className="text-xs font-medium text-slate-500">Nearby Discovery</div>
+            <h3 className="text-base font-bold text-slate-950 truncate mt-0.5 font-display">
+              {location.name}
+            </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Yürüme mesafesindeki gerçek mekanları incele, beğendiğini doğrudan rotana ekle.
+              Explore real places within walking distance and add favorites directly to your route.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
-            aria-label="Kapat"
+            aria-label="Close"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Category Buttons */}
         <div className="px-5 pt-4">
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
             {CATEGORIES.map((cat) => {
@@ -197,7 +197,7 @@ export default function NearbySpots({
                   onClick={() => handleCategorySelect(cat.id)}
                   className={`p-2.5 rounded-xl border flex flex-col items-center justify-center text-center transition-colors ${
                     isActive
-                      ? "bg-slate-900 border-slate-900 text-white"
+                      ? "bg-slate-950 border-slate-950 text-white"
                       : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
                   }`}
                 >
@@ -209,7 +209,6 @@ export default function NearbySpots({
           </div>
         </div>
 
-        {/* Filter Search */}
         <div className="px-5 pt-3.5">
           {activeCategory ? (
             <form onSubmit={handleSearchSubmit} className="relative flex items-center">
@@ -223,19 +222,18 @@ export default function NearbySpots({
               />
               <button
                 type="submit"
-                className="absolute right-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors"
+                className="absolute right-1.5 px-3 py-1.5 bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors"
               >
-                Ara
+                Search
               </button>
             </form>
           ) : (
             <div className="text-center py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs text-slate-500">
-              Başlamak için yukarıdan bir kategori seç.
+              Select a category above to start exploring.
             </div>
           )}
         </div>
 
-        {/* Results */}
         <div className="flex-1 overflow-y-auto p-5 min-h-[220px]">
           <AnimatePresence mode="wait">
             {isLoading ? (
@@ -247,7 +245,7 @@ export default function NearbySpots({
                 className="flex flex-col items-center justify-center space-y-2 py-10"
               >
                 <Loader2 className="w-7 h-7 text-slate-900 animate-spin" />
-                <p className="text-xs text-slate-500 font-medium">Yakındaki mekanlar taranıyor...</p>
+                <p className="text-xs text-slate-500 font-medium">Scanning nearby venues...</p>
               </motion.div>
             ) : error ? (
               <div className="text-center py-10 text-xs text-rose-600 font-medium">{error}</div>
@@ -267,7 +265,7 @@ export default function NearbySpots({
                           </span>
                           <div className="flex-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h4 className="text-xs font-bold text-slate-900">{spot.name}</h4>
+                              <h4 className="text-xs font-bold text-slate-950">{spot.name}</h4>
                               <span className="text-[11px] font-mono text-slate-500 inline-flex items-center gap-1 tabular-nums">
                                 <Footprints className="w-3 h-3" />
                                 {spot.distance}
@@ -290,18 +288,18 @@ export default function NearbySpots({
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap self-start transition-colors ${
                               isAdded
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-slate-900 hover:bg-slate-800 text-white"
+                                : "bg-slate-950 hover:bg-slate-800 text-white"
                             }`}
                           >
                             {isAdded ? (
                               <>
                                 <Check className="w-3.5 h-3.5" />
-                                <span>Rotaya Eklendi</span>
+                                <span>Added</span>
                               </>
                             ) : (
                               <>
                                 <Plus className="w-3.5 h-3.5" />
-                                <span>Rotaya Ekle</span>
+                                <span>Add to Route</span>
                               </>
                             )}
                           </button>
@@ -313,7 +311,7 @@ export default function NearbySpots({
 
                 {sources.length > 0 && (
                   <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                    <span className="font-semibold text-slate-600">Kaynaklar:</span>
+                    <span className="font-semibold text-slate-600">Sources:</span>
                     {sources.slice(0, 4).map((src) => (
                       <a
                         key={src.uri}
@@ -332,8 +330,8 @@ export default function NearbySpots({
             ) : (
               <div className="text-center py-12 text-xs text-slate-500">
                 {activeCategory
-                  ? "Bu kriterde yakın mekan bulunamadı."
-                  : "Yakındaki kafe, tatlıcı, restoran veya sinemaları görmek için bir kategori seç."}
+                  ? "No nearby places matched this filter."
+                  : "Pick a category to discover cafés, treats, dining, or cinemas nearby."}
               </div>
             )}
           </AnimatePresence>

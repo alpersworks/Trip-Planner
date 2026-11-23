@@ -11,12 +11,15 @@ import NearbySpots from "./components/NearbySpots";
 import DayPromptBar from "./components/DayPromptBar";
 import PlaceGuideModal from "./components/PlaceGuideModal";
 import CityResearchPanel from "./components/CityResearchPanel";
+import GitHubStarModal, {
+  GITHUB_REPO_URL,
+  GITHUB_STAR_DISMISSED_KEY,
+} from "./components/GitHubStarModal";
 import { PWAInstallButton } from "./components/PWAInstallButton";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import {
   MapPin,
   Calendar,
-  Clock,
   ChevronRight,
   CheckCircle,
   RefreshCw,
@@ -35,8 +38,8 @@ import {
   Layers,
   Search,
   Footprints,
-  Plus,
   Compass,
+  Star,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { downloadKmlFile, buildGoogleMapsRouteUrl } from "./utils/googleMapsExport";
@@ -75,7 +78,10 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Auto-persist active itinerary so mobile/Android tab suspension never loses the user's trip
+  // GitHub Star prompt shown after a new itinerary is generated
+  const [showGitHubStarModal, setShowGitHubStarModal] = useState(false);
+
+  // Auto-persist active itinerary so mobile tab suspension never loses the user's trip
   useEffect(() => {
     try {
       if (itinerary && inputs) {
@@ -88,7 +94,7 @@ export default function App() {
     }
   }, [itinerary, inputs]);
 
-  // Toast feedback (replaces window.alert)
+  // Toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -125,7 +131,7 @@ export default function App() {
   const [replacingLocName, setReplacingLocName] = useState<string | null>(null);
   const [isExpanding, setIsExpanding] = useState(false);
 
-  // Inline confirm for clearing saved places (replaces window.confirm)
+  // Inline confirm for clearing saved places
   const [confirmClearSaved, setConfirmClearSaved] = useState(false);
 
   // Export modal state
@@ -164,14 +170,29 @@ export default function App() {
     }
   });
 
+  const handleDismissGitHubStarForever = () => {
+    try {
+      localStorage.setItem(GITHUB_STAR_DISMISSED_KEY, "1");
+    } catch {
+      // Ignore storage error
+    }
+    setShowGitHubStarModal(false);
+  };
+
   // Save/load/delete plans
   const handleSavePlan = () => {
     if (!itinerary || !inputs) return;
-    const planTitle = `${inputs.cities}, ${inputs.country} (${itinerary.days.length} Gün)`;
+    const dayWord = itinerary.days.length === 1 ? "Day" : "Days";
+    const planTitle = `${inputs.cities}, ${inputs.country} (${itinerary.days.length} ${dayWord})`;
     const newPlan = {
       id: Date.now().toString(),
       title: planTitle,
-      savedAt: new Date().toLocaleDateString("tr-TR", { hour: "2-digit", minute: "2-digit" }),
+      savedAt: new Date().toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
       inputs,
       itinerary,
     };
@@ -186,7 +207,7 @@ export default function App() {
       localStorage.setItem("saved_travel_plans", JSON.stringify(updated));
       return updated;
     });
-    showToast("Seyahat planı kaydedildi.");
+    showToast("Itinerary saved to your browser.");
   };
 
   const handleLoadPlan = (plan: (typeof savedPlans)[0]) => {
@@ -237,19 +258,31 @@ export default function App() {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Rota oluşturulurken bir hata oluştu.");
+        throw new Error(data.error || "Unable to generate your itinerary.");
       }
 
       setItinerary(data);
       setMainView("route");
-      // Open Day 1 directly so the per-day prompt bar & chronological route are immediately ready
       setSelectedDay(data.days?.[0]?.dayNumber ?? "all");
 
       if (data.days?.[0]?.locations?.[0]) {
         setActiveLocation(data.days[0].locations[0]);
       }
+
+      // Show tasteful GitHub Star popup shortly after the itinerary renders
+      try {
+        if (localStorage.getItem(GITHUB_STAR_DISMISSED_KEY) !== "1") {
+          window.setTimeout(() => {
+            setShowGitHubStarModal(true);
+          }, 1200);
+        }
+      } catch {
+        window.setTimeout(() => {
+          setShowGitHubStarModal(true);
+        }, 1200);
+      }
     } catch (err: any) {
-      setError(err.message || "Rota oluşturulamadı.");
+      setError(err.message || "Failed to generate itinerary.");
     } finally {
       setIsLoading(false);
     }
@@ -277,13 +310,13 @@ export default function App() {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Rota genişletilirken hata oluştu.");
+        throw new Error(data.error || "Unable to add more stops.");
       }
 
       setItinerary(data);
-      showToast("Her güne yeni duraklar eklendi.");
+      showToast("Added extra stops to each day.");
     } catch (err: any) {
-      showToast(err.message || "Rota genişletilemedi.");
+      showToast(err.message || "Could not expand itinerary.");
     } finally {
       setIsExpanding(false);
     }
@@ -311,7 +344,7 @@ export default function App() {
     if (newLocations[0]) {
       setActiveLocation(newLocations[0]);
     }
-    showToast(`Gün ${dayNumber} isteğinize göre güncellendi.`);
+    showToast(`Day ${dayNumber} updated to match your request.`);
   };
 
   const handleAddSpotToDay = (dayNumber: number, spot: LocationDetails) => {
@@ -327,7 +360,7 @@ export default function App() {
     );
     setItinerary({ ...itinerary, days: updatedDays });
     setActiveLocation(spot);
-    showToast(`"${spot.name}" Gün ${dayNumber} rotasına eklendi.`);
+    showToast(`Added "${spot.name}" to Day ${dayNumber}.`);
   };
 
   const handleUndoDayChange = (dayNumber: number) => {
@@ -345,7 +378,7 @@ export default function App() {
       d.dayNumber === dayNumber ? { ...d, locations: previousLocs } : d
     );
     setItinerary({ ...itinerary, days: updatedDays });
-    showToast(`Gün ${dayNumber} önceki haline döndürüldü.`);
+    showToast(`Restored Day ${dayNumber} to its previous state.`);
   };
 
   const handleRemoveStop = (dayNumber: number, locName: string) => {
@@ -359,10 +392,9 @@ export default function App() {
       d.dayNumber === dayNumber ? { ...d, locations: updatedLocs } : d
     );
     setItinerary({ ...itinerary, days: updatedDays });
-    showToast(`"${locName}" plandan çıkarıldı.`);
+    showToast(`Removed "${locName}" from your itinerary.`);
   };
 
-  // Add an upcoming event into the currently active day (or Day 1)
   const handleAddEventToDay = (event: UpcomingEvent) => {
     if (!itinerary || !inputs) return;
     const targetDayNum = typeof selectedDay === "number" ? selectedDay : itinerary.days[0]?.dayNumber || 1;
@@ -374,13 +406,13 @@ export default function App() {
       name: event.name,
       description: event.description,
       anecdote: `${event.category} · ${event.dateRange}`,
-      duration: "2 Saat",
+      duration: "2 hrs",
       lat: fallbackLat,
       lng: fallbackLng,
       suggestedTime: "19:30 - 21:30",
       address: event.venue ? `${event.venue}, ${inputs.cities}` : inputs.cities,
       category: "etkinlik",
-      practicalTip: "Bilet ve giriş saatlerini etkinlik sayfasından kontrol edebilirsin.",
+      practicalTip: "Check the event page ahead of time for tickets and entry hours.",
       extraPlaces: [],
     };
 
@@ -429,7 +461,7 @@ export default function App() {
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Alternatif mekan alınamadı.");
+        throw new Error(data.error || "Unable to find an alternative stop.");
       }
 
       const alternativeLoc: LocationDetails = data;
@@ -453,9 +485,9 @@ export default function App() {
 
       setItinerary({ ...itinerary, days: updatedDays });
       setActiveLocation(alternativeLoc);
-      showToast(`"${alternativeLoc.name}" ile değiştirildi.`);
+      showToast(`Swapped with "${alternativeLoc.name}".`);
     } catch (err: any) {
-      showToast(err.message || "Alternatif bulunamadı.");
+      showToast(err.message || "No alternative found.");
     } finally {
       setReplacingLocName(null);
     }
@@ -464,7 +496,7 @@ export default function App() {
   // Export modal helpers
   const handleOpenExportModal = () => {
     if (!itinerary || !inputs) return;
-    const title = `${inputs.cities}${inputs.districts ? ` - ${inputs.districts}` : ""} Rota Listesi`;
+    const title = `${inputs.cities}${inputs.districts ? ` - ${inputs.districts}` : ""} Route`;
     setExportTitle(title);
 
     let locs: LocationDetails[] = [];
@@ -497,7 +529,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${exportTitle.replace(/[^a-zA-Z0-9ığüşöçİĞÜŞÖÇ_ -]/g, "")}.csv`;
+    link.download = `${exportTitle.replace(/[^a-zA-Z0-9_ -]/g, "").trim() || "trip-route"}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -531,62 +563,77 @@ export default function App() {
   const mapSelectedDay: number | "all" | "saved" = mainView === "saved" ? "saved" : selectedDay;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 antialiased flex flex-col">
+    <div className="min-h-screen bg-[#f8fafc] bg-[radial-gradient(ellipse_at_top,_rgba(226,232,240,0.5),_transparent_55%)] text-slate-900 antialiased flex flex-col">
       {/* Top Bar (Strict 3-Zone Contract) */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-15 flex items-center justify-between gap-8">
-          {/* Zone 1: Single text brand wordmark */}
+      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
+          {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
             onClick={() => {
               if (itinerary) setMainView("route");
             }}
-            className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="flex items-baseline gap-2 whitespace-nowrap shrink-0 group"
           >
-            Tatil Planlayıcısı
+            <span className="text-base sm:text-lg font-bold tracking-tight text-slate-950 font-display">
+              Trip Planner
+            </span>
+            <span className="hidden sm:inline text-xs font-medium text-slate-400 group-hover:text-slate-600 transition-colors">
+              by Alper&apos;s Works
+            </span>
           </button>
 
           {/* Zone 2: Clean single-line navigation links */}
           {itinerary && (
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-500">
               <button
                 type="button"
                 onClick={() => setMainView("route")}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                className={`py-1.5 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                   mainView === "route"
-                    ? "text-slate-900 border-slate-900 font-semibold"
-                    : "border-transparent hover:text-slate-900"
+                    ? "text-slate-950 border-slate-950 font-semibold"
+                    : "border-transparent hover:text-slate-950"
                 }`}
               >
-                Rota Planı
+                Itinerary
               </button>
               <button
                 type="button"
                 onClick={() => setMainView("research")}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                className={`py-1.5 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                   mainView === "research"
-                    ? "text-slate-900 border-slate-900 font-semibold"
-                    : "border-transparent hover:text-slate-900"
+                    ? "text-slate-950 border-slate-950 font-semibold"
+                    : "border-transparent hover:text-slate-950"
                 }`}
               >
-                Etkinlikler &amp; Araştırma{eventsCount > 0 ? ` (${eventsCount})` : ""}
+                Events &amp; Research{eventsCount > 0 ? ` (${eventsCount})` : ""}
               </button>
               <button
                 type="button"
                 onClick={() => setMainView("saved")}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                className={`py-1.5 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                   mainView === "saved"
-                    ? "text-slate-900 border-slate-900 font-semibold"
-                    : "border-transparent hover:text-slate-900"
+                    ? "text-slate-950 border-slate-950 font-semibold"
+                    : "border-transparent hover:text-slate-950"
                 }`}
               >
-                Kaydedilenler ({savedPlaces.length})
+                Saved ({savedPlaces.length})
               </button>
             </nav>
           )}
 
-          {/* Zone 3: Install & Primary Action */}
+          {/* Zone 3: Actions */}
           <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              title="Star Trip Planner on GitHub"
+            >
+              <Star className="w-3.5 h-3.5 text-amber-500" />
+              <span>GitHub</span>
+            </a>
             <PWAInstallButton />
             {itinerary && (
               <button
@@ -597,10 +644,10 @@ export default function App() {
                   setActiveLocation(null);
                   setMainView("route");
                 }}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-slate-950 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Yeni Plan</span>
+                <span>New Trip</span>
               </button>
             )}
           </div>
@@ -614,7 +661,7 @@ export default function App() {
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 max-w-sm"
+            className="fixed bottom-5 right-5 z-50 bg-slate-950 text-white text-xs font-medium px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 max-w-sm"
           >
             <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>{toastMessage}</span>
@@ -623,7 +670,7 @@ export default function App() {
       </AnimatePresence>
 
       {/* Main Content */}
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 flex-1">
         <AnimatePresence mode="wait">
           {!itinerary ? (
             <motion.div
@@ -636,22 +683,22 @@ export default function App() {
               <PlanForm onSubmit={handleGenerate} isLoading={isLoading} />
 
               {error && (
-                <div className="max-w-4xl mx-auto mt-6 p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl flex items-start gap-2.5 text-xs font-medium">
+                <div className="max-w-4xl mx-auto mt-6 p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl flex items-start gap-2.5 text-xs font-medium">
                   <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-bold">Hata:</span> {error}
+                    <span className="font-bold">Error:</span> {error}
                   </div>
                 </div>
               )}
 
               {/* Saved Plans */}
               {savedPlans.length > 0 && (
-                <div className="max-w-4xl mx-auto mt-8 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+                <div className="max-w-4xl mx-auto mt-8 bg-white border border-slate-200/80 rounded-3xl p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                   <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                     <div>
-                      <h2 className="text-sm font-bold text-slate-900">Kaydedilen Seyahat Planlarım</h2>
+                      <h2 className="text-sm font-bold text-slate-950 font-display">Saved Itineraries</h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Daha önce oluşturduğun rotalara kaldığın yerden devam et.
+                        Pick up right where you left off on your previous routes.
                       </p>
                     </div>
                   </div>
@@ -660,30 +707,30 @@ export default function App() {
                       <div
                         key={plan.id}
                         onClick={() => handleLoadPlan(plan)}
-                        className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex flex-col justify-between group"
+                        className="p-4 rounded-2xl border border-slate-200/80 bg-slate-50/60 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex flex-col justify-between group"
                       >
                         <div>
                           <div className="flex justify-between items-start gap-2">
-                            <h3 className="text-sm font-bold text-slate-900 truncate">
+                            <h3 className="text-sm font-bold text-slate-950 truncate font-display">
                               {plan.inputs.cities}, {plan.inputs.country}
                             </h3>
                             <button
                               type="button"
                               onClick={(e) => handleDeletePlan(plan.id, e)}
                               className="text-slate-400 hover:text-rose-600 p-1 rounded-lg hover:bg-rose-50 transition-colors"
-                              title="Planı Sil"
+                              title="Delete saved plan"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                           <div className="text-xs text-slate-500 mt-1">
-                            {plan.itinerary.days.length} Gün · {plan.inputs.travelStyle}
+                            {plan.itinerary.days.length} {plan.itinerary.days.length === 1 ? "Day" : "Days"} · {plan.inputs.travelStyle}
                           </div>
                         </div>
                         <div className="text-[11px] text-slate-400 mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between">
                           <span className="font-mono tabular-nums">{plan.savedAt}</span>
-                          <span className="text-slate-900 font-semibold group-hover:underline inline-flex items-center gap-0.5">
-                            Planı Aç <ChevronRight className="w-3.5 h-3.5" />
+                          <span className="text-slate-950 font-semibold group-hover:underline inline-flex items-center gap-0.5">
+                            Open Trip <ChevronRight className="w-3.5 h-3.5" />
                           </span>
                         </div>
                       </div>
@@ -701,43 +748,43 @@ export default function App() {
               transition={{ duration: 0.2 }}
               className="space-y-6"
             >
-              {/* Mobile / Tablet View Switcher (includes direct Harita tab for Samsung/Android phones) */}
-              <div className="flex lg:hidden items-center gap-1 p-1 bg-slate-200/70 rounded-xl sticky top-16 z-30 backdrop-blur-sm">
+              {/* Mobile / Tablet View Switcher */}
+              <div className="flex lg:hidden items-center gap-1 p-1 bg-slate-200/70 rounded-xl sticky top-[68px] z-30 backdrop-blur-sm">
                 <button
                   type="button"
                   onClick={() => setMainView("route")}
                   className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
-                    mainView === "route" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                    mainView === "route" ? "bg-white text-slate-950 shadow-xs" : "text-slate-600"
                   }`}
                 >
-                  Rota
+                  Route
                 </button>
                 <button
                   type="button"
                   onClick={() => setMainView("map")}
                   className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
-                    mainView === "map" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                    mainView === "map" ? "bg-white text-slate-950 shadow-xs" : "text-slate-600"
                   }`}
                 >
-                  Harita
+                  Map
                 </button>
                 <button
                   type="button"
                   onClick={() => setMainView("research")}
                   className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
-                    mainView === "research" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                    mainView === "research" ? "bg-white text-slate-950 shadow-xs" : "text-slate-600"
                   }`}
                 >
-                  Etkinlik
+                  Events
                 </button>
                 <button
                   type="button"
                   onClick={() => setMainView("saved")}
                   className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
-                    mainView === "saved" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                    mainView === "saved" ? "bg-white text-slate-950 shadow-xs" : "text-slate-600"
                   }`}
                 >
-                  Kayıtlı ({savedPlaces.length})
+                  Saved ({savedPlaces.length})
                 </button>
               </div>
 
@@ -745,18 +792,19 @@ export default function App() {
                 {/* Left Column (7 cols): Trip Summary, Day Prompt, Timeline OR Research */}
                 <div className={`lg:col-span-7 space-y-5 ${mainView === "map" ? "hidden lg:block" : "block"}`}>
                   {/* Trip Summary Header Card */}
-                  <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                  <div className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <div className="text-xs text-slate-500 font-mono tabular-nums">
-                          {inputs?.arrivalDate} – {inputs?.departureDate} · {itinerary.days.length} Gün · ~{itinerary.availableHours} saat net keşif
+                          {inputs?.arrivalDate} – {inputs?.departureDate} · {itinerary.days.length}{" "}
+                          {itinerary.days.length === 1 ? "Day" : "Days"} · ~{itinerary.availableHours}h net exploring
                         </div>
-                        <h1 className="text-xl font-bold text-slate-900 mt-1">
+                        <h1 className="text-xl sm:text-2xl font-bold text-slate-950 mt-1 font-display">
                           {inputs?.cities}
                           {inputs?.districts ? ` (${inputs.districts})` : ""}, {inputs?.country}
                         </h1>
                         <div className="text-xs text-slate-500 mt-1">
-                          {inputs?.travelStyle} · Tempo: {activePaceMeta?.label || "Orta Tempo"}
+                          {inputs?.travelStyle} · Pace: {activePaceMeta?.label || "Balanced Pace"}
                         </div>
                       </div>
 
@@ -767,35 +815,35 @@ export default function App() {
                           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 transition-colors whitespace-nowrap"
                         >
                           <Calendar className="w-3.5 h-3.5" />
-                          <span>Planı Kaydet</span>
+                          <span>Save Trip</span>
                         </button>
                         <button
                           type="button"
                           disabled={isExpanding}
                           onClick={handleExpandItinerary}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition-colors disabled:opacity-50 whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-950 hover:bg-slate-800 text-white transition-colors disabled:opacity-50 whitespace-nowrap"
                         >
                           {isExpanding ? (
                             <>
                               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              <span>Ekleniyor...</span>
+                              <span>Adding...</span>
                             </>
                           ) : (
                             <>
                               <TrendingUp className="w-3.5 h-3.5" />
-                              <span>Daha Çok Durak Ekle</span>
+                              <span>Add More Stops</span>
                             </>
                           )}
                         </button>
                       </div>
                     </div>
 
-                    {/* Quick Upcoming Events Callout Strip (if events found) */}
+                    {/* Quick Upcoming Events Callout Strip */}
                     {mainView === "route" && eventsCount > 0 && (
                       <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div className="text-xs text-slate-700">
-                          <span className="font-semibold text-slate-900">
-                            Tarihlerinize denk gelen {eventsCount} güncel etkinlik bulundu:
+                          <span className="font-semibold text-slate-950">
+                            {eventsCount} upcoming {eventsCount === 1 ? "event" : "events"} found during your trip:
                           </span>{" "}
                           <span className="text-slate-500">
                             {itinerary.insights?.events
@@ -807,9 +855,9 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setMainView("research")}
-                          className="text-xs font-semibold text-slate-900 underline underline-offset-2 hover:text-slate-600 whitespace-nowrap shrink-0 self-start sm:self-center"
+                          className="text-xs font-semibold text-slate-950 underline underline-offset-2 hover:text-slate-600 whitespace-nowrap shrink-0 self-start sm:self-center"
                         >
-                          Etkinlikleri &amp; Kaynakları İncele
+                          View Events &amp; Sources
                         </button>
                       </div>
                     )}
@@ -828,40 +876,40 @@ export default function App() {
                   {mainView === "saved" && (
                     <div className="space-y-4">
                       {savedPlaces.length === 0 ? (
-                        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+                        <div className="bg-white border border-slate-200/80 rounded-2xl p-8 text-center space-y-2">
                           <Heart className="w-6 h-6 text-slate-300 mx-auto" />
-                          <h3 className="text-sm font-bold text-slate-900">Kaydedilen Mekan Yok</h3>
+                          <h3 className="text-sm font-bold text-slate-950 font-display">No Saved Places Yet</h3>
                           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                            Rota duraklarındaki kalp butonuna basarak favori yerlerini ayrı bir listede toplayabilirsin.
+                            Tap the heart icon on any itinerary stop to bookmark your favorites in one place.
                           </p>
                         </div>
                       ) : (
-                        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-4">
                           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <span className="text-xs font-bold text-slate-900">
-                              Kaydedilen Mekanlar ({savedPlaces.length})
+                            <span className="text-xs font-bold text-slate-950">
+                              Saved Places ({savedPlaces.length})
                             </span>
                             {confirmClearSaved ? (
                               <div className="flex items-center gap-2 text-xs">
-                                <span className="text-slate-500">Emin misin?</span>
+                                <span className="text-slate-500">Clear all?</span>
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setSavedPlaces([]);
                                     localStorage.removeItem("saved_travel_places");
                                     setConfirmClearSaved(false);
-                                    showToast("Kaydedilen mekanlar temizlendi.");
+                                    showToast("Cleared saved places.");
                                   }}
                                   className="text-rose-600 font-semibold hover:underline"
                                 >
-                                  Evet, Temizle
+                                  Yes, Clear
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmClearSaved(false)}
-                                  className="text-slate-500 hover:text-slate-900"
+                                  className="text-slate-500 hover:text-slate-950"
                                 >
-                                  Vazgeç
+                                  Cancel
                                 </button>
                               </div>
                             ) : (
@@ -870,7 +918,7 @@ export default function App() {
                                 onClick={() => setConfirmClearSaved(true)}
                                 className="text-xs text-rose-600 hover:underline font-semibold"
                               >
-                                Tümünü Temizle
+                                Clear All
                               </button>
                             )}
                           </div>
@@ -887,7 +935,7 @@ export default function App() {
                                     <div className="text-xs font-mono text-slate-500 tabular-nums">
                                       {loc.suggestedTime} · {loc.duration}
                                     </div>
-                                    <h4 className="text-sm font-bold text-slate-900 mt-0.5">
+                                    <h4 className="text-sm font-bold text-slate-950 mt-0.5 font-display">
                                       {loc.name}
                                     </h4>
                                   </div>
@@ -898,7 +946,7 @@ export default function App() {
                                       handleToggleSavePlace(loc);
                                     }}
                                     className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
-                                    title="Listeden çıkar"
+                                    title="Remove from saved"
                                   >
                                     <Heart className="w-4 h-4 fill-current" />
                                   </button>
@@ -913,10 +961,10 @@ export default function App() {
                                       e.stopPropagation();
                                       setActiveGuideLocation(loc);
                                     }}
-                                    className="text-xs font-semibold text-slate-900 hover:underline inline-flex items-center gap-1"
+                                    className="text-xs font-semibold text-slate-950 hover:underline inline-flex items-center gap-1"
                                   >
                                     <BookOpen className="w-3.5 h-3.5" />
-                                    <span>Rehber &amp; Kaynaklar</span>
+                                    <span>Guide &amp; Sources</span>
                                   </button>
                                 </div>
                               </div>
@@ -944,16 +992,16 @@ export default function App() {
                               }}
                               className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 border ${
                                 isActive
-                                  ? "bg-slate-900 border-slate-900 text-white"
+                                  ? "bg-slate-950 border-slate-950 text-white"
                                   : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
                               }`}
                             >
                               <span
                                 className={`w-2 h-2 rounded-full ${
-                                  isActive ? "bg-white" : getDayAccent(day.color)
+                                  isActive ? "bg-emerald-400" : getDayAccent(day.color)
                                 }`}
                               />
-                              <span>Gün {day.dayNumber}</span>
+                              <span>Day {day.dayNumber}</span>
                               <span
                                 className={`font-mono text-[11px] tabular-nums ${
                                   isActive ? "text-slate-300" : "text-slate-400"
@@ -970,11 +1018,11 @@ export default function App() {
                           onClick={() => setSelectedDay("all")}
                           className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border ${
                             selectedDay === "all"
-                              ? "bg-slate-900 border-slate-900 text-white"
+                              ? "bg-slate-950 border-slate-950 text-white"
                               : "bg-white border-slate-200 text-slate-600 hover:bg-slate-100"
                           }`}
                         >
-                          Tüm Günler
+                          All Days
                         </button>
                       </div>
 
@@ -993,10 +1041,10 @@ export default function App() {
                             <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
                               <div>
                                 <div className="text-xs font-mono text-slate-500 tabular-nums">
-                                  Gün {day.dayNumber}
+                                  Day {day.dayNumber}
                                   {day.date ? ` · ${day.date}` : ""} · {dayStartLabel} → {dayEndLabel}
                                 </div>
-                                <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+                                <h2 className="text-lg font-bold text-slate-950 mt-0.5 font-display">
                                   {day.title}
                                 </h2>
                               </div>
@@ -1006,12 +1054,12 @@ export default function App() {
                                   onClick={() => setSelectedDay(day.dayNumber)}
                                   className="text-xs font-semibold text-slate-700 hover:text-slate-950 underline underline-offset-2"
                                 >
-                                  Bu Günü Özelleştir →
+                                  Customize This Day →
                                 </button>
                               )}
                             </div>
 
-                            {/* Per-Day Natural Language Prompt Bar (shown whenever viewing a specific day) */}
+                            {/* Per-Day Natural Language Prompt Bar */}
                             {selectedDay === day.dayNumber && inputs && (
                               <DayPromptBar
                                 day={day}
@@ -1046,22 +1094,22 @@ export default function App() {
                                     {/* Stop Card */}
                                     <div
                                       onClick={() => setActiveLocation(loc)}
-                                      className={`bg-white border rounded-2xl p-4 sm:p-5 transition-colors cursor-pointer ${
+                                      className={`bg-white border rounded-2xl p-4 sm:p-5 transition-all cursor-pointer shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
                                         isSelected
-                                          ? "border-slate-900"
-                                          : "border-slate-200 hover:border-slate-300"
+                                          ? "border-slate-950 ring-1 ring-slate-950/10"
+                                          : "border-slate-200/80 hover:border-slate-300"
                                       } ${loc.isVisited ? "opacity-65" : ""}`}
                                     >
                                       {/* Clean Unboxed Metadata Line */}
                                       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
                                         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                                          <span className="font-bold text-slate-900">
+                                          <span className="font-bold text-slate-950">
                                             {idx + 1}.
                                           </span>
                                           <span>{loc.suggestedTime}</span>
                                           {loc.isNextDay && (
                                             <span className="text-indigo-700 font-semibold font-sans">
-                                              · Ertesi gece
+                                              · Next night
                                             </span>
                                           )}
                                           <span>·</span>
@@ -1088,7 +1136,7 @@ export default function App() {
                                                 ? "text-rose-600 bg-rose-50"
                                                 : "text-slate-400 hover:text-rose-600 hover:bg-slate-50"
                                             }`}
-                                            title={isSaved ? "Kaydedilenlerden çıkar" : "Favorilere kaydet"}
+                                            title={isSaved ? "Remove from favorites" : "Save to favorites"}
                                           >
                                             <Heart className={`w-3.5 h-3.5 ${isSaved ? "fill-current" : ""}`} />
                                           </button>
@@ -1099,7 +1147,7 @@ export default function App() {
                                               handleRemoveStop(day.dayNumber, loc.name);
                                             }}
                                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-50 transition-colors"
-                                            title="Bu durağı plandan çıkar"
+                                            title="Remove stop from itinerary"
                                           >
                                             <Trash2 className="w-3.5 h-3.5" />
                                           </button>
@@ -1109,7 +1157,7 @@ export default function App() {
                                       {/* Title & Address */}
                                       <div className="mt-3 space-y-1">
                                         <h3
-                                          className={`text-base font-bold text-slate-900 ${
+                                          className={`text-base font-bold text-slate-950 font-display ${
                                             loc.isVisited ? "line-through text-slate-500" : ""
                                           }`}
                                         >
@@ -1133,8 +1181,8 @@ export default function App() {
                                         <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 text-xs">
                                           {loc.practicalTip && (
                                             <p className="text-slate-700">
-                                              <span className="font-semibold text-slate-900">
-                                                Pratik Not:
+                                              <span className="font-semibold text-slate-950">
+                                                Practical Tip:
                                               </span>{" "}
                                               {loc.practicalTip}
                                             </p>
@@ -1149,7 +1197,7 @@ export default function App() {
                                       {loc.extraPlaces && loc.extraPlaces.length > 0 && (
                                         <div className="mt-2.5 text-[11px] text-slate-500">
                                           <span className="font-semibold text-slate-700">
-                                            Yol üstü ek noktalar:
+                                            Bonus spots nearby:
                                           </span>{" "}
                                           {loc.extraPlaces.join(" · ")}
                                         </div>
@@ -1164,10 +1212,10 @@ export default function App() {
                                               e.stopPropagation();
                                               setActiveGuideLocation(loc);
                                             }}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 text-white transition-colors whitespace-nowrap"
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-950 hover:bg-slate-800 text-white transition-colors whitespace-nowrap"
                                           >
                                             <BookOpen className="w-3.5 h-3.5" />
-                                            <span>Rehber &amp; Kaynaklar</span>
+                                            <span>Guide &amp; Sources</span>
                                           </button>
 
                                           <button
@@ -1182,7 +1230,7 @@ export default function App() {
                                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors whitespace-nowrap"
                                           >
                                             <Compass className="w-3.5 h-3.5" />
-                                            <span>Çevreyi Keşfet</span>
+                                            <span>Explore Nearby</span>
                                           </button>
                                         </div>
 
@@ -1200,7 +1248,7 @@ export default function App() {
                                             }`}
                                           >
                                             <CheckCircle className="w-3.5 h-3.5" />
-                                            <span>{loc.isVisited ? "Gidildi" : "Gidildi"}</span>
+                                            <span>{loc.isVisited ? "Visited" : "Mark Visited"}</span>
                                           </button>
 
                                           <button
@@ -1215,12 +1263,12 @@ export default function App() {
                                             {isReplacing ? (
                                               <>
                                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                                <span>Aranıyor...</span>
+                                                <span>Finding...</span>
                                               </>
                                             ) : (
                                               <>
                                                 <EyeOff className="w-3.5 h-3.5" />
-                                                <span>Değiştir</span>
+                                                <span>Swap</span>
                                               </>
                                             )}
                                           </button>
@@ -1241,7 +1289,7 @@ export default function App() {
                 {/* Right Column (5 cols): Sticky Self-Contained Interactive Map */}
                 <div className={`lg:col-span-5 ${mainView === "map" ? "block" : "hidden lg:block"}`}>
                   <div className="lg:sticky lg:top-20 space-y-4">
-                    {/* Mobile Day Switcher inside Harita tab */}
+                    {/* Mobile Day Switcher inside Map tab */}
                     <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-1">
                       {itinerary.days.map((day) => {
                         const isActive = selectedDay === day.dayNumber;
@@ -1255,16 +1303,16 @@ export default function App() {
                             }}
                             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 border ${
                               isActive
-                                ? "bg-slate-900 border-slate-900 text-white"
+                                ? "bg-slate-950 border-slate-950 text-white"
                                 : "bg-white border-slate-200 text-slate-700"
                             }`}
                           >
                             <span
                               className={`w-2 h-2 rounded-full ${
-                                isActive ? "bg-white" : getDayAccent(day.color)
+                                isActive ? "bg-emerald-400" : getDayAccent(day.color)
                               }`}
                             />
-                            <span>Gün {day.dayNumber}</span>
+                            <span>Day {day.dayNumber}</span>
                           </button>
                         );
                       })}
@@ -1273,11 +1321,11 @@ export default function App() {
                         onClick={() => setSelectedDay("all")}
                         className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border ${
                           selectedDay === "all"
-                            ? "bg-slate-900 border-slate-900 text-white"
+                            ? "bg-slate-950 border-slate-950 text-white"
                             : "bg-white border-slate-200 text-slate-600"
                         }`}
                       >
-                        Tümü
+                        All
                       </button>
                     </div>
 
@@ -1298,16 +1346,16 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setMainView("research")}
-                        className="w-full p-4 bg-white border border-slate-200 hover:border-slate-300 rounded-2xl text-left flex items-center justify-between gap-3 transition-colors"
+                        className="w-full p-4 bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl text-left flex items-center justify-between gap-3 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <Search className="w-4 h-4 text-slate-500 shrink-0" />
                           <div className="min-w-0">
-                            <div className="text-xs font-bold text-slate-900">
-                              Şehir Hakkında Araştır &amp; Etkinliklere Bak
+                            <div className="text-xs font-bold text-slate-950">
+                              Research Destination &amp; Upcoming Events
                             </div>
                             <div className="text-[11px] text-slate-500 truncate">
-                              Ulaşım, bilet, yaklaşan etkinlikler ve dış kaynaklar tek ekranda
+                              Transit, tickets, live events, and curated local sources
                             </div>
                           </div>
                         </div>
@@ -1322,7 +1370,17 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      {/* Nearby Spots Modal (with 1-click Add to Route) */}
+      {/* Post-Generation GitHub Star Popup */}
+      <AnimatePresence>
+        {showGitHubStarModal && (
+          <GitHubStarModal
+            onClose={() => setShowGitHubStarModal(false)}
+            onDismissForever={handleDismissGitHubStarForever}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Nearby Spots Modal */}
       <AnimatePresence>
         {activeNearbyContext && (
           <NearbySpots
@@ -1337,7 +1395,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* In-App Deep Place Guide Modal (Replaces Google Search) */}
+      {/* Place Guide Modal */}
       <AnimatePresence>
         {activeGuideLocation && (
           <PlaceGuideModal
@@ -1350,7 +1408,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Optional Export Modal (KML / CSV / Clean Text / External Map Route) */}
+      {/* Export Modal */}
       <AnimatePresence>
         {isExportModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -1369,15 +1427,16 @@ export default function App() {
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">{exportTitle}</h3>
+                  <h3 className="text-base font-bold text-slate-950 font-display">{exportTitle}</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {exportLocations.length} durak · İstersen çevrimdışı dosya olarak indir veya metin kopyala.
+                    {exportLocations.length} {exportLocations.length === 1 ? "stop" : "stops"} · Download for offline use or copy as plain text.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsExportModalOpen(false)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg"
+                  aria-label="Close"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1390,7 +1449,7 @@ export default function App() {
                   className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold rounded-xl transition-colors"
                 >
                   <Layers className="w-4 h-4" />
-                  <span>{isKmlDownloaded ? "KML İndirildi" : ".KML İndir"}</span>
+                  <span>{isKmlDownloaded ? "KML Downloaded" : "Download .KML"}</span>
                 </button>
 
                 <button
@@ -1399,7 +1458,7 @@ export default function App() {
                   className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-semibold rounded-xl transition-colors"
                 >
                   <Download className="w-4 h-4" />
-                  <span>{isCsvDownloaded ? "CSV İndirildi" : ".CSV İndir"}</span>
+                  <span>{isCsvDownloaded ? "CSV Downloaded" : "Download .CSV"}</span>
                 </button>
 
                 <button
@@ -1412,23 +1471,23 @@ export default function App() {
                     setIsListCopied(true);
                     setTimeout(() => setIsListCopied(false), 2500);
                   }}
-                  className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors"
+                  className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors"
                 >
                   {isListCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                  <span>{isListCopied ? "Kopyalandı" : "Metin Kopyala"}</span>
+                  <span>{isListCopied ? "Copied" : "Copy Text"}</span>
                 </button>
               </div>
 
               {exportLocations.length > 0 && (
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <span className="text-xs text-slate-500">Harici haritada yürüyüş rotası aç:</span>
+                  <span className="text-xs text-slate-500">Open walking route in external maps:</span>
                   <a
                     href={buildGoogleMapsRouteUrl(exportLocations, inputs?.cities || "")}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 underline underline-offset-2 hover:text-slate-600"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-950 underline underline-offset-2 hover:text-slate-600"
                   >
-                    <span>Harici Navigasyon</span>
+                    <span>Google Maps Directions</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 </div>
@@ -1441,9 +1500,66 @@ export default function App() {
       {/* Offline Connectivity Banner */}
       <OfflineIndicator />
 
-      {/* Clean Minimal Footer */}
-      <footer className="bg-white border-t border-slate-200 py-5 mt-12 text-center text-xs text-slate-400">
-        Tatil Planlayıcısı &copy; {new Date().getFullYear()}
+      {/* Legal & Open-Source Footer */}
+      <footer className="bg-white border-t border-slate-200/80 mt-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-slate-950 font-display">
+                  Alper&apos;s Works
+                </span>
+                <span className="text-xs text-slate-400">·</span>
+                <span className="text-xs font-medium text-slate-500">
+                  Trip Planner (Open-Source Personal Project)
+                </span>
+              </div>
+              <p className="text-xs text-slate-600">
+                Alper&apos;s Works is a completely free, non-commercial, personal open-source project shared publicly on GitHub.
+              </p>
+            </div>
+
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 transition-colors whitespace-nowrap self-start sm:self-center"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                className="w-4 h-4 text-slate-900"
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
+                />
+              </svg>
+              <span>View Open-Source Code on GitHub</span>
+              <ExternalLink className="w-3 h-3 text-slate-400" />
+            </a>
+          </div>
+
+          <div className="space-y-2 text-[11px] leading-relaxed text-slate-500">
+            <p>
+              <strong className="font-semibold text-slate-700">Disclaimer &amp; No Warranty:</strong>{" "}
+              This application is provided strictly &ldquo;as is&rdquo; and &ldquo;as available&rdquo; for
+              personal, non-commercial informational use only, without warranty of any kind, express or
+              implied, including but not limited to accuracy, completeness, reliability, or fitness for a
+              particular purpose. Suggested routes, venue details, opening hours, transit times, and event
+              listings are compiled from public open data (such as OpenStreetMap and Wikipedia) and
+              third-party sources and may change without notice. Please verify critical travel details
+              independently before making bookings or travel decisions. Alper&apos;s Works and its
+              contributors assume no responsibility or liability for any inaccuracies, omissions, schedule
+              changes, expenses, or travel disruptions arising from the use of this project.
+            </p>
+            <p className="text-slate-400">
+              &copy; {new Date().getFullYear()} Alper&apos;s Works · Free &amp; Open Source · Map data &copy; OpenStreetMap contributors.
+            </p>
+          </div>
+        </div>
       </footer>
     </div>
   );

@@ -28,11 +28,11 @@ interface DayPromptBarProps {
 }
 
 const QUICK_PROMPTS = [
-  "Yoruldum, bu rotaya uygun sakin bir kafe öner",
-  "Bu güne romantik bir durak ve akşam yemeği ekle",
-  "Bu rotaya bir sinema veya gösteri ekle",
-  "Araya meşhur dondurma veya sokak lezzeti sıkıştır",
-  "Gece geç saat için canlı bir mekan ekle",
+  "I'm tired, suggest a quiet coffee shop along this route",
+  "Add a romantic viewpoint and dinner spot to this day",
+  "Fit an indie cinema or live show into this schedule",
+  "Squeeze in a famous gelato or local street food stop",
+  "Add a lively late-night bar or lounge at the end",
 ];
 
 export default function DayPromptBar({
@@ -75,7 +75,7 @@ export default function DayPromptBar({
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Gün güncellenemedi.");
+        throw new Error(data.error || "Unable to update this day's schedule.");
       }
 
       const result = data as DayModificationResponse;
@@ -91,7 +91,7 @@ export default function DayPromptBar({
 
       setPromptText("");
     } catch (err: any) {
-      setError(err.message || "İstek işlenirken bir hata oluştu.");
+      setError(err.message || "Something went wrong while processing your request.");
     } finally {
       setIsSubmitting(false);
     }
@@ -108,14 +108,14 @@ export default function DayPromptBar({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5">
+    <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-sm font-bold text-slate-900">
-            Gün {day.dayNumber} için Planı Özelleştir veya Öneri İste
+          <h4 className="text-sm font-bold text-slate-950 font-display">
+            Customize Day {day.dayNumber} or Ask for Ideas
           </h4>
           <p className="text-xs text-slate-500 mt-0.5">
-            Ana konseptinden bağımsız olarak o anki ruh haline göre ekleme, değişiklik veya mola önerisi isteyebilirsin.
+            Swap stops, add spontaneous breaks, or tailor this day to your mood without losing your overall plan.
           </p>
         </div>
 
@@ -126,41 +126,39 @@ export default function DayPromptBar({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Son Değişikliği Geri Al</span>
+            <span>Undo Last Change</span>
           </button>
         )}
       </div>
 
-      {/* Prompt Input */}
       <form onSubmit={handleFormSubmit} className="flex flex-col sm:flex-row gap-2">
         <input
           type="text"
           value={promptText}
           onChange={(e) => setPromptText(e.target.value)}
           disabled={isSubmitting}
-          placeholder="Örn: Sinema ekle bu rotaya / Yoruldum, yakın sakin bir kafe öner / Akşama romantizm kat..."
-          className="flex-1 h-11 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+          placeholder="e.g., Add a cinema stop / Suggest a quiet café nearby / Make the evening more romantic..."
+          className="flex-1 h-11 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 transition-colors"
         />
         <button
           type="submit"
           disabled={isSubmitting || !promptText.trim()}
-          className="h-11 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+          className="h-11 px-4 bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
         >
           {isSubmitting ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Düzenleniyor...</span>
+              <span>Updating...</span>
             </>
           ) : (
             <>
               <Send className="w-3.5 h-3.5" />
-              <span>Uygula / Öner</span>
+              <span>Apply / Suggest</span>
             </>
           )}
         </button>
       </form>
 
-      {/* Quick Action Triggers */}
       <div className="flex flex-wrap gap-1.5">
         {QUICK_PROMPTS.map((q) => (
           <button
@@ -168,14 +166,13 @@ export default function DayPromptBar({
             type="button"
             disabled={isSubmitting}
             onClick={() => submitPrompt(q)}
-            className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 rounded-lg transition-colors text-left"
+            className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-slate-950 border border-slate-200/80 rounded-lg transition-colors text-left"
           >
             {q}
           </button>
         ))}
       </div>
 
-      {/* Error */}
       {error && (
         <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
@@ -183,7 +180,6 @@ export default function DayPromptBar({
         </div>
       )}
 
-      {/* Assistant Note & Sources */}
       {lastNote && (
         <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
           <p className="text-xs text-slate-800 leading-relaxed font-medium">{lastNote}</p>
@@ -191,7 +187,7 @@ export default function DayPromptBar({
           {suggestedSpots.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-slate-200/70">
               <div className="text-[11px] font-semibold text-slate-500">
-                Bu günün rotasına uygun öneriler (tek tıkla ekleyebilirsin):
+                Matching suggestions along this route (add with one click):
               </div>
               <div className="space-y-2">
                 {suggestedSpots.map((spot, idx) => {
@@ -216,7 +212,7 @@ export default function DayPromptBar({
                             </>
                           )}
                         </div>
-                        <h5 className="text-xs font-bold text-slate-900">{spot.name}</h5>
+                        <h5 className="text-xs font-bold text-slate-950">{spot.name}</h5>
                         <p className="text-xs text-slate-600 leading-relaxed">{spot.description}</p>
                         {spot.address && (
                           <p className="text-[11px] text-slate-400 flex items-center gap-1">
@@ -232,18 +228,18 @@ export default function DayPromptBar({
                         className={`px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors ${
                           isAdded
                             ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-slate-900 hover:bg-slate-800 text-white"
+                            : "bg-slate-950 hover:bg-slate-800 text-white"
                         }`}
                       >
                         {isAdded ? (
                           <>
                             <Check className="w-3.5 h-3.5" />
-                            <span>Güne Eklendi</span>
+                            <span>Added</span>
                           </>
                         ) : (
                           <>
                             <Plus className="w-3.5 h-3.5" />
-                            <span>Bu Güne Ekle</span>
+                            <span>Add to Day</span>
                           </>
                         )}
                       </button>
@@ -256,7 +252,7 @@ export default function DayPromptBar({
 
           {sources.length > 0 && (
             <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-              <span className="font-semibold text-slate-600">Kaynaklar:</span>
+              <span className="font-semibold text-slate-600">Sources:</span>
               {sources.slice(0, 4).map((src) => (
                 <a
                   key={src.uri}

@@ -20,10 +20,10 @@ interface CityResearchPanelProps {
 }
 
 const SUGGESTED_QUESTIONS = [
-  "Havalimanından şehir merkezine en hızlı ve ekonomik ulaşım nasıl?",
-  "Toplu taşıma kartı ve müze geçiş kartı nereden alınır?",
-  "Bu tarihlerde öne çıkan konser, sergi ve gece etkinlikleri neler?",
-  "Yerel halkın tercih ettiği sokak lezzetleri ve tatlıcılar nereler?",
+  "What is the fastest and most affordable way from the airport to the city center?",
+  "Where can I buy transit cards and museum passes?",
+  "What concerts, exhibitions, or night events are happening during my dates?",
+  "Where do locals go for authentic street food and desserts?",
 ];
 
 export default function CityResearchPanel({
@@ -57,12 +57,12 @@ export default function CityResearchPanel({
       });
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Araştırma yapılamadı.");
+        throw new Error(data.error || "Unable to complete your research query.");
       }
       setHistory((prev) => [data as ResearchAnswer, ...prev]);
       setQuery("");
     } catch (err: any) {
-      setError(err.message || "Araştırma sırasında bir hata oluştu.");
+      setError(err.message || "Something went wrong while researching.");
     } finally {
       setIsSearching(false);
     }
@@ -75,14 +75,13 @@ export default function CityResearchPanel({
 
   return (
     <div className="space-y-6">
-      {/* In-App Web Research Box (Replaces leaving for Google Search) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
         <div>
-          <h3 className="text-base font-bold text-slate-900">
-            {inputs.cities} Hakkında Doğrudan Araştır
+          <h3 className="text-base font-bold text-slate-950 font-display">
+            Research {inputs.cities} Directly
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Başka bir sekmede arama yapmadan ulaşım, bilet, açık saatler, mekan veya etkinlik sorabilir; dış kaynak bağlantılarını doğrudan buradan inceleyebilirsin.
+            Ask about local transit, tickets, opening hours, neighborhoods, or events without switching tabs.
           </p>
         </div>
 
@@ -94,22 +93,22 @@ export default function CityResearchPanel({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               disabled={isSearching}
-              placeholder={`${inputs.cities} hakkında merak ettiğin herhangi bir şeyi sor...`}
-              className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
+              placeholder={`Ask anything about ${inputs.cities}...`}
+              className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900 transition-colors"
             />
           </div>
           <button
             type="submit"
             disabled={isSearching || !query.trim()}
-            className="h-11 px-5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap"
+            className="h-11 px-5 bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap"
           >
             {isSearching ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Aranıyor...</span>
+                <span>Searching...</span>
               </>
             ) : (
-              <span>Araştır</span>
+              <span>Search</span>
             )}
           </button>
         </form>
@@ -121,7 +120,7 @@ export default function CityResearchPanel({
               type="button"
               disabled={isSearching}
               onClick={() => runSearch(q)}
-              className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 rounded-lg transition-colors text-left"
+              className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-slate-950 border border-slate-200/80 rounded-lg transition-colors text-left"
             >
               {q}
             </button>
@@ -135,7 +134,6 @@ export default function CityResearchPanel({
           </div>
         )}
 
-        {/* Research Results History */}
         {history.length > 0 && (
           <div className="space-y-4 pt-3 border-t border-slate-100">
             {history.map((item, idx) => (
@@ -143,7 +141,7 @@ export default function CityResearchPanel({
                 key={`${item.query}-${idx}`}
                 className="p-4 bg-slate-50 border border-slate-200/80 rounded-xl space-y-2.5"
               >
-                <div className="text-xs font-bold text-slate-900">{item.query}</div>
+                <div className="text-xs font-bold text-slate-950">{item.query}</div>
                 <p className="text-xs text-slate-700 leading-relaxed">{item.answer}</p>
                 {item.bulletPoints.length > 0 && (
                   <ul className="space-y-1 pl-4 list-disc text-xs text-slate-700">
@@ -156,7 +154,7 @@ export default function CityResearchPanel({
                 )}
                 {item.sources.length > 0 && (
                   <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                    <span className="font-semibold text-slate-600">Dış Kaynaklar:</span>
+                    <span className="font-semibold text-slate-600">External Sources:</span>
                     {item.sources.map((src) => (
                       <a
                         key={src.uri}
@@ -177,12 +175,11 @@ export default function CityResearchPanel({
         )}
       </div>
 
-      {/* Upcoming Events for Travel Dates */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <div>
-            <h3 className="text-base font-bold text-slate-900">
-              Tarihlerinize Denk Gelen Yaklaşan Etkinlikler
+            <h3 className="text-base font-bold text-slate-950 font-display">
+              Upcoming Events During Your Trip
             </h3>
             <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
               {inputs.arrivalDate} – {inputs.departureDate} · {inputs.cities}
@@ -215,7 +212,7 @@ export default function CityResearchPanel({
                       </>
                     )}
                   </div>
-                  <h4 className="text-sm font-bold text-slate-900">{ev.name}</h4>
+                  <h4 className="text-sm font-bold text-slate-950">{ev.name}</h4>
                   <p className="text-xs text-slate-600 leading-relaxed">{ev.description}</p>
                 </div>
 
@@ -223,10 +220,10 @@ export default function CityResearchPanel({
                   <button
                     type="button"
                     onClick={() => onAddEventToDay(ev)}
-                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap self-start"
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap self-start transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Güne Ekle</span>
+                    <span>Add to Day</span>
                   </button>
                 )}
               </div>
@@ -234,22 +231,21 @@ export default function CityResearchPanel({
           </div>
         ) : (
           <p className="text-xs text-slate-500">
-            Bu tarih aralığı için otomatik etkinlik taramasında özel bir etkinlik listelenmedi. Yukarıdaki araştırma kutusundan konser, sergi veya tiyatro takvimini anlık sorgulayabilirsin.
+            No scheduled events were automatically listed for these dates. Use the research bar above to look up live concerts, exhibitions, or theater calendars.
           </p>
         )}
       </div>
 
-      {/* Transport, Season & Local Practical Notes + External Sources */}
       {insights && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-          <h3 className="text-base font-bold text-slate-900">Yerel Rehber ve Dış Kaynaklar</h3>
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <h3 className="text-base font-bold text-slate-950 font-display">Local Guide &amp; Sources</h3>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {insights.transportSummary && (
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl space-y-1">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                   <Train className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Ulaşım Özeti</span>
+                  <span>Getting Around</span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">{insights.transportSummary}</p>
               </div>
@@ -259,7 +255,7 @@ export default function CityResearchPanel({
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl space-y-1">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                   <CloudSun className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Mevsim &amp; Hava Notu</span>
+                  <span>Season &amp; Weather</span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">{insights.weatherOrSeasonNote}</p>
               </div>
@@ -270,7 +266,7 @@ export default function CityResearchPanel({
             <div className="space-y-2 pt-1">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                 <Info className="w-3.5 h-3.5 text-slate-500" />
-                <span>Pratik Yerel İpuçları</span>
+                <span>Practical Local Tips</span>
               </div>
               <ul className="space-y-1.5 pl-4 list-disc text-xs text-slate-600">
                 {insights.localTips.map((tip, i) => (
@@ -285,7 +281,7 @@ export default function CityResearchPanel({
           {insights.sources.length > 0 && (
             <div className="pt-4 border-t border-slate-100 space-y-2">
               <div className="text-xs font-semibold text-slate-800">
-                Faydalanılan Dış Kaynaklar ({insights.sources.length})
+                Referenced External Sources ({insights.sources.length})
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {insights.sources.map((src) => (

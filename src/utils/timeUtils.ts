@@ -2,7 +2,7 @@ import { TravelPace, StopCategory, LocationDetails } from "../types";
 
 export interface TimeOption {
   value: string; // e.g., "09:00", "23:30", "24:00", "27:00"
-  label: string; // e.g., "09:00", "00:00 (Gece Yarısı)", "03:00 (Ertesi Gece)"
+  label: string; // e.g., "09:00", "00:00 (Midnight)", "03:00 (Next Night)"
   isNextDay: boolean;
 }
 
@@ -25,17 +25,17 @@ export const END_HOUR_OPTIONS: TimeOption[] = [
   { value: "22:30", label: "22:30", isNextDay: false },
   { value: "23:00", label: "23:00", isNextDay: false },
   { value: "23:30", label: "23:30", isNextDay: false },
-  { value: "24:00", label: "00:00 (Gece Yarısı)", isNextDay: true },
-  { value: "24:30", label: "00:30 (Ertesi Gece)", isNextDay: true },
-  { value: "25:00", label: "01:00 (Ertesi Gece)", isNextDay: true },
-  { value: "25:30", label: "01:30 (Ertesi Gece)", isNextDay: true },
-  { value: "26:00", label: "02:00 (Ertesi Gece)", isNextDay: true },
-  { value: "26:30", label: "02:30 (Ertesi Gece)", isNextDay: true },
-  { value: "27:00", label: "03:00 (Ertesi Gece)", isNextDay: true },
-  { value: "27:30", label: "03:30 (Ertesi Gece)", isNextDay: true },
-  { value: "28:00", label: "04:00 (Ertesi Gece)", isNextDay: true },
-  { value: "28:30", label: "04:30 (Ertesi Gece)", isNextDay: true },
-  { value: "29:00", label: "05:00 (Ertesi Gece)", isNextDay: true },
+  { value: "24:00", label: "00:00 (Midnight)", isNextDay: true },
+  { value: "24:30", label: "00:30 (Next Night)", isNextDay: true },
+  { value: "25:00", label: "01:00 (Next Night)", isNextDay: true },
+  { value: "25:30", label: "01:30 (Next Night)", isNextDay: true },
+  { value: "26:00", label: "02:00 (Next Night)", isNextDay: true },
+  { value: "26:30", label: "02:30 (Next Night)", isNextDay: true },
+  { value: "27:00", label: "03:00 (Next Night)", isNextDay: true },
+  { value: "27:30", label: "03:30 (Next Night)", isNextDay: true },
+  { value: "28:00", label: "04:00 (Next Night)", isNextDay: true },
+  { value: "28:30", label: "04:30 (Next Night)", isNextDay: true },
+  { value: "29:00", label: "05:00 (Next Night)", isNextDay: true },
 ];
 
 export interface PaceMeta {
@@ -52,40 +52,40 @@ export interface PaceMeta {
 export const PACE_OPTIONS: PaceMeta[] = [
   {
     id: "yavas",
-    label: "Yavaş & Rahat",
+    label: "Slow & Relaxed",
     shortLabel: "Chill",
-    desc: "Koşturmacasız, uzun kahve ve yemek molaları",
-    detail: "Mekanlarda 1.5–2.5 saat rahat vakit, geniş dinlenme aralıkları",
+    desc: "Unhurried exploration with long coffee & dining breaks",
+    detail: "1.5–2.5 hrs per venue with generous breathing room",
     stopsPerHour: 0.42,
     minStops: 3,
     maxStops: 8,
   },
   {
     id: "orta",
-    label: "Orta Tempo",
-    shortLabel: "Dengeli",
-    desc: "Klasik dengeli keşif ve düzenli yemek araları",
-    detail: "Ana noktalarda 1–1.5 saat, dengeli yürüyüş ve mola düzeni",
+    label: "Balanced Pace",
+    shortLabel: "Balanced",
+    desc: "Classic exploration mixed with regular sit-down meals",
+    detail: "1–1.5 hrs at major spots with steady walking flow",
     stopsPerHour: 0.58,
     minStops: 5,
     maxStops: 11,
   },
   {
     id: "hizli",
-    label: "Hızlı Tempo",
-    shortLabel: "Aktif",
-    desc: "Daha çok yer, pratik öğünler, arada tatlı/dondurma",
-    detail: "45–60 dk verimli ziyaretler, sokak lezzetleri ve kısa molalar",
+    label: "Fast Pace",
+    shortLabel: "Active",
+    desc: "More highlights, efficient meals & quick street treats",
+    detail: "45–60 min focused visits, bakeries & short breaks",
     stopsPerHour: 0.82,
     minStops: 7,
     maxStops: 15,
   },
   {
     id: "maraton",
-    label: "Çok Hızlı",
-    shortLabel: "Maksimum",
-    desc: "Kısa tatilde maksimum deneyim, ara sokaklar ve atıştırmalıklar",
-    detail: "30–45 dk dinamik duraklar, ayaküstü tatlar ve dopdolu akış",
+    label: "Maximum Explorer",
+    shortLabel: "Marathon",
+    desc: "Pack the most into a short trip with side streets & bites",
+    detail: "30–45 min dynamic stops, grab-and-go bites & full flow",
     stopsPerHour: 1.05,
     minStops: 9,
     maxStops: 20,
@@ -93,28 +93,28 @@ export const PACE_OPTIONS: PaceMeta[] = [
 ];
 
 export const STOP_CATEGORY_LABELS: Record<StopCategory, string> = {
-  gezi: "Gezi & Kültür",
-  yemek: "Yemek",
-  atistirmalik: "Tatlı & Atıştırmalık",
-  kafe: "Kahve & Mola",
-  gece: "Gece Hayatı",
-  etkinlik: "Etkinlik",
-  sinema: "Sinema & Sahne",
-  romantik: "Romantik",
-  alisveris: "Çarşı & Butik",
-  doga: "Park & Manzara",
+  gezi: "Sightseeing & Culture",
+  yemek: "Dining",
+  atistirmalik: "Sweets & Street Food",
+  kafe: "Coffee & Break",
+  gece: "Nightlife",
+  etkinlik: "Event",
+  sinema: "Cinema & Arts",
+  romantik: "Romantic",
+  alisveris: "Shopping & Boutiques",
+  doga: "Parks & Views",
 };
 
-/**
- * Converts "HH:MM" (supporting 24:00..29:00) into total minutes from 00:00 of the current day.
- */
 export function parseExtendedMinutes(timeStr: string): number {
   if (!timeStr) return 9 * 60;
   const clean = timeStr.trim();
+  const lower = clean.toLowerCase();
   const isExplicitNextDay =
     clean.includes("+1") ||
-    clean.toLowerCase().includes("ertesi") ||
-    clean.toLowerCase().includes("gece yarısı");
+    lower.includes("next") ||
+    lower.includes("midnight") ||
+    lower.includes("ertesi") ||
+    lower.includes("gece yarısı");
 
   const match = clean.match(/(\d{1,2}):(\d{2})/);
   if (!match) return 9 * 60;
@@ -129,15 +129,10 @@ export function parseExtendedMinutes(timeStr: string): number {
   return h * 60 + m;
 }
 
-/**
- * Calculates total active duration in hours between startHour and endHour.
- * Handles extended notation ("27:00" = 03:00 next day) and prevents negative durations.
- */
 export function calculateActiveHours(startHour: string, endHour: string): number {
   const startMin = parseExtendedMinutes(startHour);
   let endMin = parseExtendedMinutes(endHour);
 
-  // If user somehow passed raw "03:00" as endHour with a morning start, treat as next day
   if (endMin <= startMin) {
     endMin += 24 * 60;
   }
@@ -146,17 +141,11 @@ export function calculateActiveHours(startHour: string, endHour: string): number
   return Math.round(diffHours * 10) / 10;
 }
 
-/**
- * Returns valid end hour options that are strictly at least 2 hours after startHour.
- */
 export function getValidEndHourOptions(startHour: string): TimeOption[] {
   const startMin = parseExtendedMinutes(startHour);
   return END_HOUR_OPTIONS.filter((opt) => parseExtendedMinutes(opt.value) >= startMin + 120);
 }
 
-/**
- * Formats an extended hour string ("27:00") into a clear human label ("03:00 (Ertesi Gece)").
- */
 export function formatExtendedHour(timeStr: string): string {
   const found = END_HOUR_OPTIONS.find((o) => o.value === timeStr);
   if (found) return found.label;
@@ -167,7 +156,7 @@ export function formatExtendedHour(timeStr: string): string {
     const m = mins % 60;
     const hStr = h < 10 ? `0${h}` : `${h}`;
     const mStr = m < 10 ? `0${m}` : `${m}`;
-    return h === 0 && m === 0 ? "00:00 (Gece Yarısı)" : `${hStr}:${mStr} (Ertesi Gece)`;
+    return h === 0 && m === 0 ? "00:00 (Midnight)" : `${hStr}:${mStr} (Next Night)`;
   }
   return timeStr;
 }
@@ -176,9 +165,6 @@ export function isOvernightEndHour(endHour: string): boolean {
   return parseExtendedMinutes(endHour) >= 24 * 60;
 }
 
-/**
- * Computes realistic target number of stops based on active hours and travel pace.
- */
 export function calculateTargetLocationsForPace(
   startHour: string,
   endHour: string,
@@ -190,9 +176,6 @@ export function calculateTargetLocationsForPace(
   return Math.max(meta.minStops, Math.min(meta.maxStops, raw));
 }
 
-/**
- * Calculates distance between two lat/lng points in meters using Haversine formula.
- */
 export function calculateDistanceMeters(
   lat1: number,
   lng1: number,
@@ -213,9 +196,6 @@ export function calculateDistanceMeters(
   return Math.round(R * c);
 }
 
-/**
- * Formats walking or transit estimate between two coordinates cleanly.
- */
 export function formatLegEstimate(prev: LocationDetails, curr: LocationDetails): string {
   if (curr.transportFromPrev && curr.transportFromPrev.trim().length > 0) {
     return curr.transportFromPrev;
@@ -224,13 +204,13 @@ export function formatLegEstimate(prev: LocationDetails, curr: LocationDetails):
   if (meters <= 0) return "";
   if (meters < 1000) {
     const walkMin = Math.max(2, Math.round(meters / 75));
-    return `~${meters} m · ${walkMin} dk yürüyüş`;
+    return `~${meters} m · ${walkMin} min walk`;
   }
   const km = (meters / 1000).toFixed(1);
   if (meters <= 2000) {
     const walkMin = Math.round(meters / 75);
-    return `~${km} km · ${walkMin} dk yürüyüş`;
+    return `~${km} km · ${walkMin} min walk`;
   }
   const transitMin = Math.max(6, Math.round(meters / 350));
-  return `~${km} km · ~${transitMin} dk ulaşım`;
+  return `~${km} km · ~${transitMin} min transit`;
 }

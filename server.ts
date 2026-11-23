@@ -18,7 +18,7 @@ app.use(express.json({ limit: "2mb" }));
 const heavyLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   maxRequests: 15,
-  message: "Kısa sürede çok fazla rota isteği gönderildi. Lütfen birkaç dakika sonra tekrar deneyin.",
+  message: "Too many itinerary requests in a short time. Please wait a few minutes and try again.",
 });
 const interactiveLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
@@ -29,7 +29,7 @@ const openDataLimiter = createRateLimiter({
   maxRequests: 80,
 });
 
-// Bounded server-side TTL caches (dramatically reduces API quota consumption across visitors)
+// Bounded server-side TTL caches (reduces API quota consumption across visitors)
 const insightsCache = new TtlCache<any>(100, 6 * 60 * 60 * 1000); // 6 hours
 const placeGuideCache = new TtlCache<any>(200, 24 * 60 * 60 * 1000); // 24 hours
 const nearbyCache = new TtlCache<any>(250, 6 * 60 * 60 * 1000); // 6 hours
@@ -41,11 +41,11 @@ function sanitizeText(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
-// Shared Gemini client with required telemetry header
+// Shared Gemini client with required header
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error("API anahtarı yapılandırılmamış. Lütfen ortam değişkenlerini (GEMINI_API_KEY) kontrol edin.");
+    throw new Error("Server API key is not configured. Please check the GEMINI_API_KEY environment variable.");
   }
   return new GoogleGenAI({
     apiKey,
@@ -57,7 +57,7 @@ function getGeminiClient() {
   });
 }
 
-// Active non-deprecated free-tier-friendly models with fast latency and clean retry/fallback
+// Active free-tier-friendly models with fast latency and clean retry/fallback
 async function generateContentWithRetry(prompt: string, config: Record<string, any> = {}) {
   const ai = getGeminiClient();
   const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
@@ -81,7 +81,7 @@ async function generateContentWithRetry(prompt: string, config: Record<string, a
       } catch (err: any) {
         lastError = err;
         const errStr = String(err?.message || err);
-        console.warn(`[Rota Servisi] ${modelName} deneme ${attempt} hata:`, errStr.slice(0, 220));
+        console.warn(`[Route Service] ${modelName} attempt ${attempt} error:`, errStr.slice(0, 220));
 
         if (
           errStr.includes("404") ||
@@ -100,15 +100,15 @@ async function generateContentWithRetry(prompt: string, config: Record<string, a
 
   const msg = String(lastError?.message || "");
   if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
-    throw new Error("Anlık ücretsiz istek limiti doldu. Lütfen biraz bekleyip tekrar deneyin.");
+    throw new Error("The free request limit was reached temporarily. Please wait a moment and try again.");
   }
   if (msg.includes("403") || msg.includes("API_KEY_INVALID") || msg.includes("PERMISSION_DENIED")) {
-    throw new Error("API anahtarı doğrulanamadı. Lütfen ortam değişkenlerini (GEMINI_API_KEY) kontrol edin.");
+    throw new Error("API key could not be verified. Please check the GEMINI_API_KEY environment variable.");
   }
-  throw lastError || new Error("Servis geçici olarak yanıt veremedi. Lütfen tekrar deneyin.");
+  throw lastError || new Error("The service is temporarily unavailable. Please try again.");
 }
 
-// Extract unique clickable external web sources from Gemini Search Grounding metadata
+// Extract unique clickable external web sources from Search Grounding metadata
 function extractGroundingSources(response: any): { title: string; uri: string }[] {
   const chunks = response?.candidates?.[0]?.groundingMetadata?.groundingChunks;
   if (!Array.isArray(chunks)) return [];
@@ -126,7 +126,7 @@ function extractGroundingSources(response: any): { title: string; uri: string }[
         try {
           cleanTitle = new URL(uri).hostname.replace(/^www\./, "");
         } catch {
-          cleanTitle = "Dış Kaynak";
+          cleanTitle = "External Source";
         }
       }
       sources.push({ title: cleanTitle, uri });
@@ -149,7 +149,7 @@ function extractJsonFromText(rawText: string): any {
     if (firstBrace !== -1 && lastBrace > firstBrace) {
       return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
     }
-    throw new Error("Yanıt beklenen veri yapısında ayrıştırılamadı.");
+    throw new Error("Response could not be parsed into the expected structure.");
   }
 }
 
@@ -157,10 +157,13 @@ function extractJsonFromText(rawText: string): any {
 function parseExtendedMinutes(timeStr: string): number {
   if (!timeStr) return 9 * 60;
   const clean = String(timeStr).trim();
+  const lower = clean.toLowerCase();
   const isExplicitNextDay =
     clean.includes("+1") ||
-    clean.toLowerCase().includes("ertesi") ||
-    clean.toLowerCase().includes("gece yarısı");
+    lower.includes("next") ||
+    lower.includes("midnight") ||
+    lower.includes("ertesi") ||
+    lower.includes("gece yarısı");
 
   const match = clean.match(/(\d{1,2}):(\d{2})/);
   if (!match) return 9 * 60;
@@ -179,7 +182,7 @@ function formatExtendedHourLabel(timeStr: string): string {
     const m = mins % 60;
     const hStr = h < 10 ? `0${h}` : `${h}`;
     const mStr = m < 10 ? `0${m}` : `${m}`;
-    return h === 0 && m === 0 ? "00:00 (Gece Yarısı)" : `${hStr}:${mStr} (Ertesi Gece)`;
+    return h === 0 && m === 0 ? "00:00 (Midnight)" : `${hStr}:${mStr} (Next Night)`;
   }
   return timeStr;
 }
@@ -197,40 +200,40 @@ function getPaceRules(pace: string) {
   switch (pace) {
     case "yavas":
       return {
-        label: "Yavaş & Rahat (Chill)",
+        label: "Slow & Relaxed (Chill)",
         stopsPerHour: 0.42,
         minStops: 3,
         maxStops: 8,
         instruction:
-          "Tempo YAVAŞ ve RAHAT (Chill): Kullanıcı acele etmek istemiyor. Mekanlarda 1.5–2.5 saat rahatça vakit geçirir, uzun kahvaltılar ve keyifli kahve/yemek molaları verir. Yürüyüşler kısa ve dinlendirici olmalı, gün koşturmacasız akmalı.",
+          "Pace is SLOW & RELAXED (Chill): The traveler does not want to rush. Spend 1.5–2.5 hours comfortably per stop, with leisurely breakfasts and long coffee/dining breaks. Walking stretches should be short and restful.",
       };
     case "hizli":
       return {
-        label: "Hızlı Tempo (Aktif Keşif)",
+        label: "Fast Pace (Active Explorer)",
         stopsPerHour: 0.82,
         minStops: 7,
         maxStops: 15,
         instruction:
-          "Tempo HIZLI (Aktif Keşif): Kullanıcı kısa sürede çok şey görmek ve deneyimlemek istiyor. Normalde 1.5 saat süren yerleri 45–60 dakikada verimli gezer, restoranlarda veya büfelerde saatlerini harcamaz (30–45 dk pratik öğünler). Gün içine ana yemek dışında mutlaka dondurmacı, yerel tatlıcı, sokak lezzeti, hızlı kahve veya kısa seyir/fotoğraf noktaları gibi 15–30 dakikalık mini duraklar da serpiştir!",
+          "Pace is FAST (Active Explorer): The traveler wants to see and experience as much as possible efficiently. Keep major visits focused at 45–60 minutes, keep meals practical (30–45 min), and weave in 15–30 minute mini stops like artisan gelato, local bakeries, street food, quick specialty coffee, or scenic viewpoints.",
       };
     case "maraton":
       return {
-        label: "Çok Hızlı (Maksimum Deneyim)",
+        label: "Maximum Explorer (Marathon)",
         stopsPerHour: 1.05,
         minStops: 9,
         maxStops: 20,
         instruction:
-          "Tempo ÇOK HIZLI (Maksimum Deneyim): Kullanıcının tatili kısa ve mümkün olan en fazla yeri, sokağı ve tadı deneyimlemek istiyor! Ziyaret süreleri dinamik ve verimli (30–45 dk), uzun restoran oturmaları yerine ayaküstü sokak lezzetleri, meşhur dondurmacılar, fırınlar, tatlıcılar, tarihi pasajlar, gizli ara sokaklar ve fotoğraf noktaları peş peşe akıcı şekilde yerleştirilmeli. Gece geç saatlere kadar uzanan günlerde gece mekanları ve geç saat atıştırmalıkları dahil edilmeli.",
+          "Pace is MAXIMUM EXPLORER (Marathon): Short trip, maximum experiences! Keep stops dynamic (30–45 min), favor grab-and-go street food, famous gelato/pastry counters, historic arcades, atmospheric side streets, and photo overlooks chained seamlessly together. Include late-night spots and midnight bites whenever hours run past midnight.",
       };
     case "orta":
     default:
       return {
-        label: "Orta Tempo (Dengeli)",
+        label: "Balanced Pace",
         stopsPerHour: 0.58,
         minStops: 5,
         maxStops: 11,
         instruction:
-          "Tempo ORTA (Dengeli): Klasik dengeli gezi ritmi. Önemli mekanlarda 1–1.5 saat, düzenli öğle ve akşam yemeği molaları, arada 1-2 keyifli kahve veya tatlı durağı.",
+          "Pace is BALANCED: Classic comfortable exploration rhythm. 1–1.5 hours at key sights, regular sit-down lunch and dinner breaks, plus 1–2 pleasant coffee or dessert stops.",
       };
   }
 }
@@ -250,8 +253,6 @@ function normalizeDayLocations(locations: any[], dayStartHour: string, fallbackC
       const m = parseInt(startMatch[2], 10);
       let minutes = h * 60 + m;
 
-      // If start time is earlier than day's starting hour (e.g. 00:30 or 02:15 on a day starting at 09:00),
-      // it belongs to the late-night continuation (+24h)
       if (minutes < dayStartMin - 30) {
         minutes += 24 * 60;
         isNextDay = true;
@@ -273,7 +274,7 @@ function normalizeDayLocations(locations: any[], dayStartHour: string, fallbackC
 
     return {
       ...loc,
-      suggestedTime: cleanTime || loc.suggestedTime || "Esnek",
+      suggestedTime: cleanTime || loc.suggestedTime || "Flexible",
       address: loc.address || `${loc.name}, ${fallbackCity}, ${fallbackCountry}`,
       extraPlaces: Array.isArray(loc.extraPlaces) ? loc.extraPlaces : [],
       category: loc.category || "gezi",
@@ -306,36 +307,36 @@ async function fetchDestinationInsights(params: {
   const locationLabel = districts ? `${districts}, ${cities}, ${country}` : `${cities}, ${country}`;
   const dateRangeText =
     arrivalDate && departureDate
-      ? `${arrivalDate} ile ${departureDate} tarihleri arasında`
-      : "önümüzdeki günlerde";
+      ? `between ${arrivalDate} and ${departureDate}`
+      : "in the coming days";
 
   const prompt = `
-    "${locationLabel}" lokasyonu için ${dateRangeText} güncel web araması yap.
-    Özellikle şu bilgileri araştır:
-    1. Bu tarihlerde (${dateRangeText}) şehirde gerçekleşecek veya devam eden gerçek etkinlikler, konserler, sergiler, festivaller, sokak pazarları, tiyatro/sinema gösterimleri veya sezonluk organizasyonlar. Eğer kesin tarihli etkinlik bulunamazsa, o ay/mevsimde o şehirde bilinen düzenli etkinlikleri ve sergileri belirt.
-    2. Havalimanından ulaşım ve şehir içi toplu taşıma kartı / ulaşım özeti.
-    3. Bu tarihlerde beklenen mevsimsel hava durumu ve giyim/planlama notu.
-    4. Gezginin Google'da aramasına gerek kalmayacak 4 adet çok pratik yerel ipucu (bilet, ödeme, bahşiş, açık olma saatleri, kaçınılması gereken turist tuzakları).
+    Perform a live web search for "${locationLabel}" ${dateRangeText}.
+    Find the following practical information:
+    1. Real upcoming or ongoing events during these dates (${dateRangeText}): concerts, museum exhibitions, festivals, street markets, theater/cinema screenings, or seasonal events. If exact date matches are limited, include well-known recurring seasonal events or major exhibitions for that month.
+    2. Practical airport transfer and local public transit / transit card summary.
+    3. Expected seasonal weather and clothing/planning advice for those dates.
+    4. 4 genuinely useful local tips (tickets, payment norms, tipping, opening-hour quirks, tourist traps to avoid).
 
-    Yanıtı SADECE aşağıdaki geçerli JSON formatında ve tamamen Türkçe ver (başka açıklama metni ekleme):
+    Respond ONLY with valid JSON strictly in English (no extra commentary):
     {
       "events": [
         {
-          "name": "Etkinlik Adı",
-          "dateRange": "Tarih veya dönem bilgisi",
-          "venue": "Mekan / Bölge",
-          "category": "Konser / Sergi / Festival / Pazar / Gösteri",
-          "description": "Kısa ve net 1-2 cümlelik açıklama"
+          "name": "Event Name",
+          "dateRange": "Dates or schedule",
+          "venue": "Venue / Area",
+          "category": "Concert / Exhibition / Festival / Market / Show",
+          "description": "Concise 1-2 sentence overview"
         }
       ],
-      "transportSummary": "Şehir içi ulaşım ve kart/bilet hakkında pratik 2 cümle",
-      "weatherOrSeasonNote": "Bu tarihlerdeki mevsim ve hava durumu hakkında pratik 1-2 cümle",
-      "localTips": ["İpucu 1", "İpucu 2", "İpucu 3", "İpucu 4"]
+      "transportSummary": "2 practical sentences about transit cards and getting around",
+      "weatherOrSeasonNote": "1-2 practical sentences about expected weather and packing",
+      "localTips": ["Tip 1", "Tip 2", "Tip 3", "Tip 4"]
     }
   `;
 
   const monthBucket = arrivalDate ? arrivalDate.slice(0, 7) : "any";
-  const cacheKey = `${country}|${cities}|${districts || ""}|${monthBucket}`.toLowerCase();
+  const cacheKey = `en|${country}|${cities}|${districts || ""}|${monthBucket}`.toLowerCase();
   const cached = insightsCache.get(cacheKey);
   if (cached) {
     return cached;
@@ -358,7 +359,7 @@ async function fetchDestinationInsights(params: {
     insightsCache.set(cacheKey, result);
     return result;
   } catch (err) {
-    console.warn("[Etkinlik & Dış Kaynak] Güncel araştırma alınamadı:", err);
+    console.warn("[Insights] Failed to fetch live destination insights:", err);
     return undefined;
   }
 }
@@ -387,10 +388,11 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     } = req.body;
 
     if (!country || !cities) {
-      return res.status(400).json({ error: "Ülke ve şehir bilgileri zorunludur." });
+      return res.status(400).json({ error: "Destination country and city are required." });
     }
 
     const itineraryCacheKey = JSON.stringify({
+      lang: "en",
       country: country.toLowerCase(),
       cities: cities.toLowerCase(),
       districts: districts.toLowerCase(),
@@ -413,7 +415,6 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
     const paceRules = getPaceRules(pace);
 
-    // Determine exact day count
     let totalDays = Number(daysCount) || 3;
     let computedTotalHours = totalDays * 24;
     let computedAvailableHours = totalDays * 10;
@@ -431,7 +432,6 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       }
     }
 
-    // Build per-day schedule specifications
     const daySpecs = Array.from({ length: totalDays }).map((_, i) => {
       const dayNumber = i + 1;
       const custom = customizeDayHours
@@ -460,53 +460,53 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     const daySpecsText = daySpecs
       .map(
         (d) =>
-          `- Gün ${d.dayNumber}${d.date ? ` (${d.date})` : ""}: Başlangıç ${d.startHour} → Bitiş ${d.endHourLabel} (Toplam ${d.activeHours} aktif saat, hedef ~${d.targetStops} durak${
+          `- Day ${d.dayNumber}${d.date ? ` (${d.date})` : ""}: Start ${d.startHour} → End ${d.endHourLabel} (${d.activeHours} active hours, target ~${d.targetStops} stops${
             d.isOvernight
-              ? " | GECE DEVAMI: 00:00 sonrası bu günün akşamının devamıdır, ertesi sabaha doğru gece açık mekanlar planla"
+              ? " | LATE-NIGHT CONTINUATION: Hours after 00:00 are part of this evening — schedule genuinely open late-night venues"
               : ""
           })`
       )
       .join("\n");
 
     const prompt = `
-      Sen dünyanın şehirlerini gerçekten yürüyerek gezmiş, yerel sokak kültürünü bilen deneyimli bir seyahat planlayıcısısın.
-      Kendini bir robot gibi değil, o şehirde gerçekten gezen, acıkan, yorulan, bazen ara sokakta dondurma/tatlı yiyen, gece geç saatlere kadar şehri yaşayabilen gerçek bir birey olarak düşün.
+      You are a seasoned travel planner who knows cities on foot and understands neighborhood flow, local dining rhythms, and authentic street culture.
+      Plan like a thoughtful human traveler who gets hungry, enjoys spontaneous coffee or gelato breaks, and knows how to chain neighborhoods together smoothly.
 
-      ### Seyahat Bilgileri:
-      - Ülke: ${country}
-      - Şehir(ler): ${cities}
-      - İlçe / Semt Sınırı: ${districts || "Belirtilmedi (Şehir geneli)"}
-      - Tarihler: ${arrivalDate || "Belirtilmedi"} (${arrivalTime || ""}) → ${departureDate || "Belirtilmedi"} (${departureTime || ""})
-      - Konaklama: ${accommodation || "Belirtilmedi"}
-      - Planlama Tipi: ${planType === "flights" ? "Uçuş saatleri arasındaki net süreye göre" : `${totalDays} günlük plan`}
-      - Tatil Konsepti (Öncelik sırasıyla): ${travelStyle || "Genel"}
-      ${Array.isArray(travelStyles) && travelStyles.length > 0 ? `- Seçilen Temalar: ${travelStyles.join(" → ")}` : ""}
-      - Gezi Temposu: ${paceRules.label}
+      ### Trip Details:
+      - Country: ${country}
+      - City / Cities: ${cities}
+      - District / Neighborhood Focus: ${districts || "Open (City-wide)"}
+      - Travel Dates: ${arrivalDate || "Not specified"} (${arrivalTime || ""}) → ${departureDate || "Not specified"} (${departureTime || ""})
+      - Accommodation: ${accommodation || "Not specified"}
+      - Planning Scope: ${planType === "flights" ? "Tailored to exact flight arrival/departure window" : `${totalDays}-day itinerary`}
+      - Trip Style (in priority order): ${travelStyle || "General Highlights"}
+      ${Array.isArray(travelStyles) && travelStyles.length > 0 ? `- Selected Themes: ${travelStyles.join(" → ")}` : ""}
+      - Travel Pace: ${paceRules.label}
 
-      ### TEMPO VE RİTİM KURALI (ÇOK ÖNEMLİ):
+      ### PACE & RHYTHM RULE (CRITICAL):
       ${paceRules.instruction}
 
-      ### GÜN GÜN SAAT AKIŞI VE GECE DEVAMI KURALI (KRİTİK):
+      ### DAY-BY-DAY SCHEDULE & LATE-NIGHT RULE (CRITICAL):
       ${daySpecsText}
 
-      SAAT AKIŞI HAKKINDA KESİN KURALLAR:
-      1. Her gün KESİNLİKLE kendi başlangıç saatinde (örneğin 09:00 veya 10:00) başlar ve kronolojik olarak ileri akar (sabah → öğle → akşam → gece).
-      2. Eğer bir günün bitiş saati "00:00 (Gece Yarısı)" veya "01:00 / 02:00 / 03:00 / 04:00 (Ertesi Gece)" ise, bu gece saatleri O GÜNÜN AKŞAMININ DEVAMIDIR!
-         - ASLA gece 03:00'ten başlayıp sabah 09:00'a doğru ters veya saçma bir plan yapma!
-         - Doğru örnek: 09:30 → 11:00 → ... → 21:00 → 22:45 → 00:15 → 01:45 → 03:00.
-         - 00:00 sonrası duraklar için "isNextDay": true olarak işaretle ve SADECE o saatte gerçekten açık olabilecek yerler öner (kokteyl bar, canlı müzik, pub, gece açık çorbacı/sokak lezzeti, ışıklı gece seyir noktası, gece yürüyüşü, 24 saat açık fırın/kafe).
-      3. Uçuş modunda 1. gün iniş saatinden ~1 saat sonra başlar, son gün dönüş uçuşundan ~3.5 saat önce biter (eğer bu saatler makul bir gün akışı oluşturuyorsa dikkate al).
+      STRICT TIME FLOW RULES:
+      1. Every day MUST start at its assigned start hour (e.g. 09:00 or 10:00) and move forward chronologically (morning → midday → evening → late night).
+      2. If a day ends at "00:00 (Midnight)" or "01:00 / 02:00 / 03:00 / 04:00 (Next Night)", those past-midnight hours are a CONTINUATION of that same evening!
+         - NEVER schedule backwards from 03:00 to 09:00.
+         - Correct example: 09:30 → 11:00 → ... → 21:00 → 22:45 → 00:15 → 01:45 → 03:00.
+         - Mark stops starting after 00:00 with "isNextDay": true and ONLY recommend venues genuinely open at those hours (cocktail bars, live music, pubs, late-night eateries, illuminated viewpoints, night walks, 24h bakeries).
+      3. In flight mode, Day 1 begins ~1 hour after landing and the final day wraps up ~3.5 hours before departure whenever those times allow a sensible flow.
 
-      ### İNSAN ODAKLI DOĞAL PLANLAMA KURALI:
-      - Kullanıcı "Yeme-İçme Odaklı" seçmemiş olsa bile (örneğin sadece "Kültür Odaklı" seçse bile), gerçek bir insan 12-18 saat boyunca aç gezmez! Ana odak kesinlikle seçilen konseptte kalmalı, ancak doğal öğle/akşam yemekleri ve (özellikle Hızlı/Çok Hızlı tempoda) pratik kahve, dondurma, yerel tatlı veya sokak lezzeti atıştırmalıklarını rota akışına yakışacak şekilde serpiştir.
-      - Her günün duraklarını coğrafi olarak birbirine yakın, yürüyerek veya kısa toplu taşımayla zincir gibi bağlanan mantıklı bir sırayla diz.
-      - Her durakta bir önceki duraktan nasıl gidileceğini (transportFromPrev, örn: "6 dk yürüyüş", "Metro M2 · 2 durak") ve gerçekçi bir pratik ipucunu (practicalTip, örn: "Online bilet alırsan 30 dk sıra beklemezsin") yaz.
-      ${districts ? `- MUTLAK BÖLGE KURALI: Tüm mekanlar KESİNLİKLE "${districts}" (${cities}, ${country}) sınırları içinde veya yürüme mesafesinde olmalıdır.` : `- MUTLAK BÖLGE KURALI: Tüm mekanlar KESİNLİKLE "${cities}, ${country}" içinde olmalıdır.`}
-      ${accommodation ? `- KONAKLAMA BAŞLANGICI: Her günün ilk durağı "${accommodation}" adresine yakın veya oradan kolayca ulaşılan mantıklı bir başlangıç noktası olsun.` : ""}
-      - Tüm mekanlar GERÇEK, mevcut ve doğru enlem/boylam (lat, lng) koordinatlarına ve açık adrese sahip olmalıdır. Asla uydurma mekan adı üretme.
-      - Her gün için yukarıda belirtilen hedef durak sayısına (targetStops) mutlaka ulaş!
+      ### HUMAN-CENTERED ROUTING RULES:
+      - Even if the traveler did not select "Food & Drink" as their primary focus, real people still need lunch, dinner, and (especially on Fast/Marathon pace) quick coffee, gelato, pastry, or local street-food stops woven naturally into the walking flow.
+      - Sequence each day's stops geographically so consecutive stops connect smoothly on foot or via short transit hops.
+      - For every stop, include "transportFromPrev" (e.g., "6 min walk", "Metro Line 2 · 2 stops", or "Start of day" for the first stop) and a concrete "practicalTip" (e.g., "Book online tickets in advance to skip the 30-min queue").
+      ${districts ? `- STRICT AREA BOUNDARY: All venues MUST be located inside or within walking distance of "${districts}" (${cities}, ${country}).` : `- STRICT AREA BOUNDARY: All venues MUST be located in "${cities}, ${country}".`}
+      ${accommodation ? `- ACCOMMODATION START: Begin each day conveniently close to "${accommodation}".` : ""}
+      - Every venue MUST be a real, existing place with accurate latitude/longitude coordinates and a real street address. Never invent fictional places.
+      - Hit the target stop count (targetStops) specified for each day.
 
-      Yanıtı tamamen Türkçe ve tanımlı JSON şemasına birebir uygun olarak üret.
+      Respond strictly in natural, polished English matching the JSON schema exactly.
     `;
 
     const itinerarySchema = {
@@ -520,10 +520,10 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
             type: Type.OBJECT,
             properties: {
               dayNumber: { type: Type.INTEGER },
-              title: { type: Type.STRING, description: "Güne özel kısa, doğal başlık" },
+              title: { type: Type.STRING, description: "Short, evocative English title for the day" },
               color: {
                 type: Type.STRING,
-                description: "Sadece: blue, emerald, amber, rose, indigo, purple, cyan, violet",
+                description: "Only one of: blue, emerald, amber, rose, indigo, purple, cyan, violet",
               },
               locations: {
                 type: Type.ARRAY,
@@ -532,23 +532,23 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
                   properties: {
                     name: { type: Type.STRING },
                     description: { type: Type.STRING },
-                    anecdote: { type: Type.STRING, description: "Kısa yerel hikaye veya ilginç detay" },
-                    duration: { type: Type.STRING, description: "Örn: 45 Dakika, 1.5 Saat, 20 Dakika" },
+                    anecdote: { type: Type.STRING, description: "Short local story or insider detail" },
+                    duration: { type: Type.STRING, description: "e.g., 45 min, 1.5 hrs, 20 min" },
                     lat: { type: Type.NUMBER },
                     lng: { type: Type.NUMBER },
-                    suggestedTime: { type: Type.STRING, description: "24 saat formatında aralık, örn: 09:30 - 10:30 veya 01:00 - 02:30" },
+                    suggestedTime: { type: Type.STRING, description: "24-hour range, e.g., 09:30 - 10:30 or 01:00 - 02:30" },
                     address: { type: Type.STRING },
                     category: {
                       type: Type.STRING,
-                      description: "Sadece: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga",
+                      description: "Only one of: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga",
                     },
-                    practicalTip: { type: Type.STRING, description: "Pratik ziyaret, rezervasyon veya sipariş ipucu" },
-                    transportFromPrev: { type: Type.STRING, description: "Önceki duraktan ulaşım (İlk durak için 'Güne başlangıç')" },
-                    isNextDay: { type: Type.BOOLEAN, description: "00:00 sonrası ertesi gece saatlerine sarkıyorsa true" },
+                    practicalTip: { type: Type.STRING, description: "Practical booking, timing, or ordering tip" },
+                    transportFromPrev: { type: Type.STRING, description: "How to reach from previous stop ('Start of day' for first stop)" },
+                    isNextDay: { type: Type.BOOLEAN, description: "true if stop falls after 00:00 midnight" },
                     extraPlaces: {
                       type: Type.ARRAY,
                       items: { type: Type.STRING },
-                      description: "Yol üstünde göz atılabilecek 2 yakın nokta",
+                      description: "2 nearby bonus spots along the way",
                     },
                   },
                   required: [
@@ -576,7 +576,6 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       required: ["totalHours", "availableHours", "days"],
     };
 
-    // Run itinerary generation + live web-grounded events/insights in parallel
     const [itineraryResult, insightsResult] = await Promise.allSettled([
       generateContentWithRetry(prompt, {
         responseMimeType: "application/json",
@@ -591,7 +590,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
     const rawText = itineraryResult.value.text;
     if (!rawText) {
-      throw new Error("Rota verisi alınamadı. Lütfen tekrar deneyin.");
+      throw new Error("Could not generate itinerary data. Please try again.");
     }
 
     const parsed = JSON.parse(rawText);
@@ -609,7 +608,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       return {
         dayNumber: day.dayNumber || idx + 1,
         date: spec.date,
-        title: day.title || `${cities} - Gün ${idx + 1}`,
+        title: day.title || `${cities} — Day ${idx + 1}`,
         color: day.color || palette[idx % palette.length],
         startHour: spec.startHour,
         endHour: spec.endHour,
@@ -630,7 +629,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     res.json(payload);
   } catch (error: any) {
     console.error("Generate itinerary error:", error);
-    res.status(500).json({ error: error.message || "Rota oluşturulurken bir hata oluştu." });
+    res.status(500).json({ error: error.message || "Failed to generate itinerary." });
   }
 });
 
@@ -640,7 +639,7 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
     const { day, inputs, pace = "orta" } = req.body;
     const userRequest = sanitizeText(req.body?.userRequest, 400);
     if (!day || !userRequest) {
-      return res.status(400).json({ error: "Gün bilgisi ve isteğiniz gereklidir." });
+      return res.status(400).json({ error: "Day details and your request are required." });
     }
 
     const paceRules = getPaceRules(pace);
@@ -663,62 +662,61 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
     }));
 
     const prompt = `
-      Sen kullanıcının yanında şehri gezen deneyimli bir yerel yol arkadaşısın.
-      Kullanıcı ${city}, ${country} ${districts ? `(${districts})` : ""} gezisinin ${day.dayNumber}. gününün ("${day.title}") içine girdi ve anlık bir istek yazdı!
+      You are a knowledgeable local travel companion helping adjust Day ${day.dayNumber} ("${day.title}") in ${city}, ${country} ${districts ? `(${districts})` : ""}.
 
-      ### Günün Mevcut Saat Aralığı & Temposu:
-      - Başlangıç: ${dayStart} → Bitiş: ${dayEndLabel}
-      - Tempo: ${paceRules.label}
-      - Genel Tatil Konsepti: ${inputs?.travelStyle || "Genel"} (Not: Kullanıcı kültür seçmiş olsa bile şu an canı romantizm, sinema, sakin kafe, dondurma veya gece mekanı istiyorsa bunu özgürce karşıla!)
+      ### Current Day Window & Pace:
+      - Start: ${dayStart} → End: ${dayEndLabel}
+      - Pace: ${paceRules.label}
+      - Trip Concept: ${inputs?.travelStyle || "General Highlights"} (Always honor the traveler's spontaneous mood right now even if it differs from the overall trip theme.)
 
-      ### Bu Günün Mevcut Durakları:
+      ### Current Stops on Day ${day.dayNumber}:
       ${JSON.stringify(currentStopsSummary)}
 
-      ### Kullanıcının Anlık İsteği:
+      ### Traveler's Request:
       "${userRequest.trim()}"
 
-      ### GÖREVİN:
-      Güncel web aramasını (Google Search) kullanarak bu günün rotasına coğrafi olarak GERÇEKTEN YAKIN, gerçek mekanlar bul!
-      İki moddan uygun olanı seç:
-      - Eğer kullanıcı doğrudan rotaya bir şey eklemek, çıkarmak, sırasını/havasını değiştirmek istiyorsa (Örn: "Bu rotaya sinema ekle", "Akşama romantik bir yer ekle", "Arada dondurmacı sıkıştır", "Müzeyi çıkar yerine park koy"):
-        → "mode": "updated" döndür. Mevcut durakları koruyarak yeni mekanı/mekanları en mantıklı saat ve coğrafi sıraya yerleştir (saatleri kronolojik akışa göre hafifçe kaydırabilirsin, gece devamı varsa isNextDay: true işaretle). "updatedLocations" dizisinde günün TAM güncel listesini ver!
-      - Eğer kullanıcı kararsızsa veya seçenek görmek istiyorsa (Örn: "Yoruldum, bu rotaya uygun sakin kafe öner", "Yakında güzel hangi sinemalar var?", "Akşam ne yapabilirim öner"):
-        → "mode": "suggestions" döndür. Mevcut rotaya en uygun 3 gerçek mekanı "suggestedSpots" dizisinde tam koordinatları, önerilen saat aralığı ve neden bu rotaya uyduğu bilgisiyle sun ki kullanıcı tek tıkla istediğini güne ekleyebilsin!
+      ### YOUR TASK:
+      Use live web search (Google Search) to find real places geographically close to this day's route!
+      Choose the right mode:
+      - If the traveler explicitly asks to add, remove, swap, or modify stops on the day (e.g., "Add a cinema to this route", "Add a romantic dinner spot", "Squeeze in a gelato stop", "Replace the museum with a park"):
+        → Return "mode": "updated". Preserve existing stops and weave the new stop(s) into the best chronological and geographic slot (adjust surrounding times slightly if needed, mark past-midnight stops with isNextDay: true). Return the COMPLETE updated list in "updatedLocations".
+      - If the traveler asks for options or ideas (e.g., "I'm tired, suggest a quiet café", "What indie cinemas are nearby?", "Suggest evening ideas"):
+        → Return "mode": "suggestions". Return 3 real, route-friendly venues in "suggestedSpots" with exact coordinates, suggested time slots, and why each fits this route so the traveler can add any of them with one click.
 
-      Yanıtı SADECE aşağıdaki geçerli JSON formatında ve tamamen Türkçe ver:
+      Respond ONLY with valid JSON strictly in English:
       {
         "mode": "updated" | "suggestions",
-        "assistantNote": "Kullanıcıya samimi, insan gibi 1-2 cümlelik net açıklama",
+        "assistantNote": "Friendly, clear 1-2 sentence explanation",
         "updatedLocations": [
           {
-            "name": "Mekan Adı",
-            "description": "Kısa açıklama",
-            "anecdote": "İlginç detay veya yerel bilgi",
-            "duration": "Örn: 45 Dakika",
+            "name": "Venue Name",
+            "description": "Concise description",
+            "anecdote": "Interesting local detail",
+            "duration": "e.g., 45 min",
             "lat": 41.0082,
             "lng": 28.9784,
             "suggestedTime": "16:30 - 17:15",
-            "address": "Tam açık adres",
+            "address": "Full street address",
             "category": "gezi|yemek|atistirmalik|kafe|gece|etkinlik|sinema|romantik|alisveris|doga",
-            "practicalTip": "Pratik ipucu",
-            "transportFromPrev": "Önceki duraktan ulaşım",
+            "practicalTip": "Practical tip",
+            "transportFromPrev": "Walking or transit estimate from previous stop",
             "isNextDay": false,
-            "extraPlaces": ["Yakın nokta 1", "Yakın nokta 2"]
+            "extraPlaces": ["Nearby bonus 1", "Nearby bonus 2"]
           }
         ],
         "suggestedSpots": [
           {
-            "name": "Önerilen Mekan Adı",
-            "description": "Neden bu rotaya ve ruh haline çok uygun",
-            "anecdote": "Kısa yerel detay",
-            "duration": "Örn: 1 Saat",
+            "name": "Suggested Venue Name",
+            "description": "Why this fits the route and mood",
+            "anecdote": "Short local detail",
+            "duration": "e.g., 1 hr",
             "lat": 41.0082,
             "lng": 28.9784,
             "suggestedTime": "16:00 - 17:00",
-            "address": "Tam açık adres",
+            "address": "Full street address",
             "category": "kafe|sinema|romantik|atistirmalik|gece|yemek|gezi|etkinlik|alisveris|doga",
-            "practicalTip": "Pratik ipucu",
-            "transportFromPrev": "Rotadaki yakın duraktan yürüyüş süresi",
+            "practicalTip": "Practical tip",
+            "transportFromPrev": "Walking time from nearest route stop",
             "isNextDay": false,
             "extraPlaces": []
           }
@@ -746,35 +744,35 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
 
     res.json({
       mode: updatedLocations ? "updated" : "suggestions",
-      assistantNote: parsed.assistantNote || "İsteğinize göre gün planı incelendi.",
+      assistantNote: parsed.assistantNote || "Updated your day plan based on your request.",
       updatedLocations,
       suggestedSpots,
       sources,
     });
   } catch (error: any) {
     console.error("Modify day error:", error);
-    res.status(500).json({ error: error.message || "Gün güncellenirken bir hata oluştu." });
+    res.status(500).json({ error: error.message || "Unable to update this day." });
   }
 });
 
-// 3. In-App Deep Place Guide & External Sources (Hybrid: Free Wikipedia + OSM first, Gemini fallback + 24h cache)
+// 3. In-App Deep Place Guide & External Sources (Hybrid: Free English Wikipedia + OSM first, Gemini fallback + 24h cache)
 app.post("/api/place-guide", openDataLimiter, async (req, res) => {
   try {
     const { location, arrivalDate } = req.body;
     const city = sanitizeText(req.body?.city, 80);
     const country = sanitizeText(req.body?.country, 80);
     if (!location?.name) {
-      return res.status(400).json({ error: "Mekan bilgisi gereklidir." });
+      return res.status(400).json({ error: "Location details are required." });
     }
 
     const placeName = sanitizeText(location.name, 140);
-    const cacheKey = `${placeName}|${city}|${country}`.toLowerCase();
+    const cacheKey = `en|${placeName}|${city}|${country}`.toLowerCase();
     const cached = placeGuideCache.get(cacheKey);
     if (cached) {
       return res.json(cached);
     }
 
-    // Step 1: Try 100% free Turkish Wikipedia + OpenStreetMap (uses zero Gemini quota)
+    // Step 1: Try 100% free English Wikipedia + OpenStreetMap (uses zero Gemini quota)
     const freeGuide = await fetchFreePlaceGuide({
       name: placeName,
       description: location.description,
@@ -794,20 +792,20 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
 
     // Step 2: Fallback to live web-grounded Gemini guide for local venues without Wikipedia pages
     const prompt = `
-      "${placeName}" (${location.address || `${city || ""}, ${country || ""}`}) mekanı hakkında ${
-      arrivalDate ? `${arrivalDate} dönemini de göz önüne alarak ` : ""
-    }güncel web araması yap.
-      Kullanıcının Google'da ayrıca araştırma yapmasına hiç gerek kalmayacak şekilde en net, doğru ve pratik rehberi hazırla.
+      Perform a live web search for "${placeName}" (${location.address || `${city || ""}, ${country || ""}`})${
+      arrivalDate ? ` keeping the ${arrivalDate} season in mind` : ""
+    }.
+      Create a concise, accurate, practical visitor guide so the traveler has everything they need right inside the app.
 
-      Yanıtı SADECE aşağıdaki geçerli JSON formatında ve tamamen Türkçe ver:
+      Respond ONLY with valid JSON strictly in English:
       {
-        "summary": "Mekan hakkında ziyaretçi yorumları ve güncel durumu özetleyen 2-3 cümle",
-        "openingHours": "Güncel çalışma saatleri (örn: Her gün 09:00 - 19:00, Pazartesi kapalı)",
-        "estimatedCost": "Giriş ücreti veya ortalama kişi başı harcama (örn: Ücretsiz veya ~15€)",
-        "highlights": ["Mutlaka görülmesi/yapılması gereken 1", "Detay 2", "Detay 3"],
-        "foodOrDrinkTips": "İçeride veya hemen yanında ne yenir / ne içilir / ne denenmeli",
-        "gettingThere": "Toplu taşıma durağı (metro/tramvay/otobüs) ve pratik ulaşım tarifi",
-        "bestTimeToVisit": "Kalabalıktan kaçmak veya en iyi atmosfer için ideal saat/ipucu"
+        "summary": "2-3 sentence overview of the venue and what makes it worthwhile",
+        "openingHours": "Current opening hours (e.g., Daily 09:00 - 19:00, closed Mondays)",
+        "estimatedCost": "Ticket price or typical spend per person (e.g., Free or ~$15)",
+        "highlights": ["Must-see highlight 1", "Highlight 2", "Highlight 3"],
+        "foodOrDrinkTips": "What to eat, drink, or order inside or right next door",
+        "gettingThere": "Nearest metro/tram/bus stop and simple transit directions",
+        "bestTimeToVisit": "Best time of day to avoid crowds or enjoy the best atmosphere"
       }
     `;
 
@@ -820,8 +818,8 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
 
     const guidePayload = {
       summary: parsed.summary || location.description || "",
-      openingHours: parsed.openingHours || "Güncel saat bilgisi dış kaynaklardan kontrol edilebilir.",
-      estimatedCost: parsed.estimatedCost || "Değişken",
+      openingHours: parsed.openingHours || "Check external sources for the latest opening hours.",
+      estimatedCost: parsed.estimatedCost || "Varies",
       highlights: Array.isArray(parsed.highlights) ? parsed.highlights : [],
       foodOrDrinkTips: parsed.foodOrDrinkTips || "",
       gettingThere: parsed.gettingThere || "",
@@ -832,7 +830,7 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
     res.json(guidePayload);
   } catch (error: any) {
     console.error("Place guide error:", error);
-    res.status(500).json({ error: error.message || "Mekan rehberi yüklenemedi." });
+    res.status(500).json({ error: error.message || "Failed to load place guide." });
   }
 });
 
@@ -844,10 +842,10 @@ app.post("/api/research", interactiveLimiter, async (req, res) => {
     const country = sanitizeText(req.body?.country, 80);
     const { arrivalDate, departureDate } = req.body;
     if (!query) {
-      return res.status(400).json({ error: "Arama sorusu gereklidir." });
+      return res.status(400).json({ error: "A search question is required." });
     }
 
-    const cacheKey = `${query}|${city}|${country}`.toLowerCase();
+    const cacheKey = `en|${query}|${city}|${country}`.toLowerCase();
     const cached = researchCache.get(cacheKey);
     if (cached) {
       return res.json(cached);
@@ -857,15 +855,15 @@ app.post("/api/research", interactiveLimiter, async (req, res) => {
     const dateCtx = arrivalDate && departureDate ? ` (${arrivalDate} - ${departureDate})` : "";
 
     const prompt = `
-      Kullanıcı ${contextLoc ? `"${contextLoc}"${dateCtx} seyahati` : "seyahati"} hakkında şu soruyu soruyor:
+      A traveler asks the following question about ${contextLoc ? `their trip to "${contextLoc}"${dateCtx}` : "their trip"}:
       "${query}"
 
-      Güncel web araması (Google Search) yaparak net, doğrudan, kaynaklara dayalı ve pratik bir yanıt ver.
+      Perform a live web search (Google Search) and provide a clear, direct, source-backed practical answer.
 
-      Yanıtı SADECE aşağıdaki geçerli JSON formatında ve tamamen Türkçe ver:
+      Respond ONLY with valid JSON strictly in English:
       {
-        "answer": "Doğrudan, net ve kapsamlı 2-4 cümlelik yanıt",
-        "bulletPoints": ["Somut bilgi/fiyat/saat/mekan maddesi 1", "Madde 2", "Madde 3", "Madde 4"]
+        "answer": "Clear, direct 2-4 sentence answer",
+        "bulletPoints": ["Concrete fact/price/hour/venue 1", "Point 2", "Point 3", "Point 4"]
       }
     `;
 
@@ -886,11 +884,11 @@ app.post("/api/research", interactiveLimiter, async (req, res) => {
     res.json(payload);
   } catch (error: any) {
     console.error("Research error:", error);
-    res.status(500).json({ error: error.message || "Araştırma sonucu alınamadı." });
+    res.status(500).json({ error: error.message || "Unable to complete research query." });
   }
 });
 
-// 5. Nearby Spots Endpoint (Hybrid: Free OpenStreetMap Overpass first -> Zero Quota; Gemini fallback for nuanced vibe queries)
+// 5. Nearby Spots Endpoint (Hybrid: Free Komoot Photon / OpenStreetMap first -> Zero Quota; Gemini fallback for nuanced vibe queries)
 app.post("/api/nearby", openDataLimiter, async (req, res) => {
   try {
     const locationName = sanitizeText(req.body?.locationName, 140);
@@ -902,18 +900,18 @@ app.post("/api/nearby", openDataLimiter, async (req, res) => {
     const lng = typeof req.body?.lng === "number" ? req.body.lng : Number(req.body?.lng);
 
     if (!locationName || !category) {
-      return res.status(400).json({ error: "Lokasyon adı ve kategori bilgisi gereklidir." });
+      return res.status(400).json({ error: "Location name and category are required." });
     }
 
     const latKey = Number.isFinite(lat) ? lat.toFixed(3) : "0";
     const lngKey = Number.isFinite(lng) ? lng.toFixed(3) : "0";
-    const cacheKey = `${category}|${query}|${latKey}|${lngKey}|${city}`.toLowerCase();
+    const cacheKey = `en|${category}|${query}|${latKey}|${lngKey}|${city}`.toLowerCase();
     const cached = nearbyCache.get(cacheKey);
     if (cached) {
       return res.json(cached);
     }
 
-    // Step 1: Query 100% free OpenStreetMap Overpass API first (0 Gemini quota!)
+    // Step 1: Query 100% free Photon / OpenStreetMap first (0 Gemini quota!)
     if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
       const osmResult = await fetchFreeNearbyFromOSM({
         lat,
@@ -931,35 +929,35 @@ app.post("/api/nearby", openDataLimiter, async (req, res) => {
       }
     }
 
-    // Step 2: Fallback to Gemini Search Grounding for descriptive/vibe queries (e.g. "cozy jazz bar")
+    // Step 2: Fallback to Gemini Search Grounding for descriptive/vibe queries (e.g., "cozy jazz bar")
     const searchExtra = query
-      ? `Kullanıcı özellikle "${query}" tarzında veya isminde yerler arıyor, sonuçları buna göre önceliklendir.`
+      ? `Prioritize venues matching this specific style or name: "${query}".`
       : "";
 
     const prompt = `
-      Kullanıcı "${city || ""}, ${country || ""}" konumundaki "${locationName}" (enlem: ${lat || ""}, boylam: ${lng || ""}) durağının hemen yakınında.
-      Güncel web araması yaparak bu noktaya yürüme/kısa sürüş mesafesindeki en iyi 4 adet GERÇEK "${category}" mekanını bul.
+      The traveler is right near "${locationName}" (lat: ${lat || ""}, lng: ${lng || ""}) in "${city || ""}, ${country || ""}".
+      Perform a live web search and recommend the 4 best REAL "${category}" places within walking or short driving distance.
       ${searchExtra}
 
-      Kategori açıklamaları:
-      - restoran: Yerel lokanta, restoran, akşam yemeği
-      - cafe: Nitelikli kahveci, sakin kafe, fırın, kahvaltı
-      - atistirmalik: Dondurmacı, yerel tatlıcı, sokak lezzeti, hızlı atıştırmalık
-      - bar: Pub, kokteyl bar, şarap evi, gece mekanı
-      - sinema: Sinema, bağımsız sanat sineması, tiyatro veya gösteri mekanı
-      - benzinlik: Akaryakıt istasyonu ve market
+      Category key meanings:
+      - restoran: Local restaurant, bistro, dining
+      - cafe: Specialty coffee shop, quiet café, bakery, breakfast
+      - atistirmalik: Gelato, local pastry, dessert, street food
+      - bar: Pub, cocktail bar, wine bar, nightlife
+      - sinema: Cinema, indie art-house cinema, theater, live stage
+      - benzinlik: Fuel / gas station
 
-      Yanıtı SADECE aşağıdaki geçerli JSON formatında ve tamamen Türkçe ver:
+      Respond ONLY with valid JSON strictly in English:
       {
         "places": [
           {
-            "name": "Gerçek Mekan Adı",
-            "description": "Neden tercih edilmeli, neyi meşhur, ortamı nasıl",
-            "distance": "Örn: 220m, 3 dk yürüyüş",
-            "address": "Tam açık adres",
+            "name": "Real Venue Name",
+            "description": "Why it's worth visiting, signature items, atmosphere",
+            "distance": "e.g., 220m, ~3 min walk",
+            "address": "Full street address",
             "lat": 41.0082,
             "lng": 28.9784,
-            "estimatedDuration": "Örn: 30 Dakika veya 1 Saat"
+            "estimatedDuration": "e.g., 30 min or 1 hr"
           }
         ]
       }
@@ -980,7 +978,7 @@ app.post("/api/nearby", openDataLimiter, async (req, res) => {
     res.json(payload);
   } catch (error: any) {
     console.error("Nearby error:", error);
-    res.status(500).json({ error: error.message || "Yakın mekanlar aranırken hata oluştu." });
+    res.status(500).json({ error: error.message || "Failed to find nearby venues." });
   }
 });
 
@@ -999,19 +997,19 @@ app.post("/api/alternative", interactiveLimiter, async (req, res) => {
     } = req.body;
 
     if (!currentPlaceName) {
-      return res.status(400).json({ error: "Mevcut mekan adı gereklidir." });
+      return res.status(400).json({ error: "Current venue name is required." });
     }
 
     const paceRules = getPaceRules(pace);
 
     const prompt = `
-      Kullanıcı "${districts ? `${districts}, ` : ""}${cities || ""}, ${country || ""}" gezisindeki "${currentPlaceName}" durağına gitmek istemiyor ve yerine farklı, gerçek bir alternatif istiyor.
-      - Konsept: ${travelStyle || "Genel"}
-      - Tempo: ${paceRules.label}
-      - Saat aralığı: ${suggestedTime || "Benzer saat aralığı"}
-      - Zaten planda olan (ASLA tekrar önerme) mekanlar: ${JSON.stringify(existingNames)}
+      The traveler wants to swap out "${currentPlaceName}" during their trip to "${districts ? `${districts}, ` : ""}${cities || ""}, ${country || ""}" for a great real alternative nearby.
+      - Trip Style: ${travelStyle || "General Highlights"}
+      - Pace: ${paceRules.label}
+      - Time Slot: ${suggestedTime || "Similar time slot"}
+      - Already in itinerary (DO NOT repeat any of these): ${JSON.stringify(existingNames)}
 
-      Aynı bölgede/semtte, gerçek koordinatları ve adresi olan harika bir alternatif mekan öner. Yanıtı Türkçe ve JSON şemasına uygun döndür.
+      Recommend one authentic, real alternative in the same area with accurate lat/lng coordinates and address. Respond strictly in English matching the JSON schema.
     `;
 
     const response = await generateContentWithRetry(prompt, {
@@ -1050,22 +1048,22 @@ app.post("/api/alternative", interactiveLimiter, async (req, res) => {
     });
 
     if (!response.text) {
-      throw new Error("Alternatif mekan üretilemedi.");
+      throw new Error("Could not generate an alternative stop.");
     }
 
     res.json(JSON.parse(response.text));
   } catch (error: any) {
     console.error("Alternative error:", error);
-    res.status(500).json({ error: error.message || "Alternatif üretilirken hata oluştu." });
+    res.status(500).json({ error: error.message || "Failed to find an alternative stop." });
   }
 });
 
-// 7. Expand Itinerary Endpoint (Adds real extra stops per day without fake templates)
+// 7. Expand Itinerary Endpoint (Adds real extra stops per day)
 app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
   try {
     const { itinerary, travelStyle, cities, country, districts, pace = "hizli" } = req.body;
     if (!itinerary || !Array.isArray(itinerary.days)) {
-      return res.status(400).json({ error: "Geliştirilecek geçerli bir rota bulunamadı." });
+      return res.status(400).json({ error: "A valid itinerary is required to add more stops." });
     }
 
     const paceRules = getPaceRules(pace);
@@ -1077,13 +1075,13 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
     }));
 
     const prompt = `
-      Kullanıcı "${districts ? `${districts}, ` : ""}${cities || ""}, ${country || ""}" gezisini daha yoğun ve dopdolu hale getirmek istiyor.
-      Konsept: ${travelStyle || "Genel"} | Tempo: ${paceRules.label}
-      Mevcut günler:
+      The traveler wants to pack more experiences into their trip to "${districts ? `${districts}, ` : ""}${cities || ""}, ${country || ""}".
+      Trip Style: ${travelStyle || "General Highlights"} | Pace: ${paceRules.label}
+      Current days:
       ${JSON.stringify(simplified)}
 
-      Her gün için mevcut listede OLMAYAN, o günün güzergahına yakın 3 adet GERÇEK ek durak (kısa tatlı/dondurma/sokak lezzeti, gizli sokak/pasaj, seyir noktası veya geç saat mekanı) öner.
-      Her yeni durak için günün saat aralığına uyan gerçekçi bir suggestedTime (gece 00:00 sonrası ise isNextDay: true) ver.
+      For each day, recommend 3 REAL additional stops NOT already in the list that fit naturally along that day's neighborhood flow (e.g., local bakery/gelato, hidden alley/passage, scenic overlook, specialty coffee, or late-night spot).
+      Assign a realistic suggestedTime within the day's hours (set isNextDay: true if past 00:00). Respond strictly in English.
     `;
 
     const response = await generateContentWithRetry(prompt, {
@@ -1168,7 +1166,7 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
     });
   } catch (error: any) {
     console.error("Expand itinerary error:", error);
-    res.status(500).json({ error: error.message || "Rota genişletilirken bir hata oluştu." });
+    res.status(500).json({ error: error.message || "Failed to expand itinerary." });
   }
 });
 
@@ -1218,7 +1216,7 @@ app.post("/api/route-geometry", openDataLimiter, async (req, res) => {
       const osrmUrl = `https://router.project-osrm.org/route/v1/${safeProfile}/${coordStr}?overview=full&geometries=geojson`;
       const osrmRes = await fetch(osrmUrl, {
         signal: controller.signal,
-        headers: { "User-Agent": "TatilPlanlayicisi/1.0" },
+        headers: { "User-Agent": "TripPlanner/1.0 (AlpersWorks)" },
       });
       clearTimeout(timeoutId);
 
@@ -1234,7 +1232,6 @@ app.post("/api/route-geometry", openDataLimiter, async (req, res) => {
         return res.json({ path: null, distanceMeters: 0, durationSeconds: 0 });
       }
 
-      // Convert GeoJSON [lng, lat] to Leaflet [lat, lng]
       const pathLatLng: [number, number][] = rawCoords.map(
         (pair: [number, number]) => [pair[1], pair[0]]
       );

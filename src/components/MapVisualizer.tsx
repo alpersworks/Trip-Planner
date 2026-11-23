@@ -69,7 +69,6 @@ export default function MapVisualizer({
     return list;
   }, [itinerary, selectedDay, savedPlaces]);
 
-  // Fallback straight-line estimate while/if OSRM isn't available
   const fallbackRouteKm = useMemo(() => {
     if (selectedDay === "saved" || visibleLocationsWithDay.length < 2) return null;
     let totalMeters = 0;
@@ -89,7 +88,6 @@ export default function MapVisualizer({
     return (totalMeters / 1000).toFixed(1);
   }, [visibleLocationsWithDay, selectedDay]);
 
-  // Step through stops directly on the map
   const activeIdx = useMemo(() => {
     if (!activeLocation) return -1;
     return visibleLocationsWithDay.findIndex((i) => i.location.name === activeLocation.name);
@@ -102,7 +100,6 @@ export default function MapVisualizer({
     onSelectLocation(visibleLocationsWithDay[nextIdx].location);
   };
 
-  // Vector projection for offline schematic mode
   const projectedPoints = useMemo(() => {
     if (visibleLocationsWithDay.length === 0) return [];
     let minLat = Infinity;
@@ -145,22 +142,21 @@ export default function MapVisualizer({
     if (streetMetrics && streetMetrics.distanceMeters > 0) {
       const km = (streetMetrics.distanceMeters / 1000).toFixed(1);
       const mins = Math.max(1, Math.round(streetMetrics.durationSeconds / 60));
-      return `${km} km sokak rotası · ~${mins} dk yürüyüş`;
+      return `${km} km street route · ~${mins} min walk`;
     }
     if (fallbackRouteKm) {
-      return `~${fallbackRouteKm} km güzergah`;
+      return `~${fallbackRouteKm} km path`;
     }
     return "";
   }, [streetMetrics, fallbackRouteKm]);
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
-      {/* Header */}
+    <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
       <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
-          <h3 className="text-sm font-bold text-slate-900">Ücretsiz Canlı Sokak Haritası</h3>
+          <h3 className="text-sm font-bold text-slate-950 font-display">Interactive Street Map</h3>
           <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            {visibleLocationsWithDay.length} durak
+            {visibleLocationsWithDay.length} {visibleLocationsWithDay.length === 1 ? "stop" : "stops"}
             {distanceSummary ? ` · ${distanceSummary}` : ""}
           </p>
         </div>
@@ -170,26 +166,26 @@ export default function MapVisualizer({
             <button
               type="button"
               onClick={() => setMapMode("street")}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-all whitespace-nowrap ${
                 mapMode === "street"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-slate-950 shadow-xs"
+                  : "text-slate-600 hover:text-slate-950"
               }`}
             >
               <Globe className="w-3.5 h-3.5" />
-              <span>Harita</span>
+              <span>Map</span>
             </button>
             <button
               type="button"
               onClick={() => setMapMode("vector")}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-all whitespace-nowrap ${
                 mapMode === "vector"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-slate-950 shadow-xs"
+                  : "text-slate-600 hover:text-slate-950"
               }`}
             >
               <MapIcon className="w-3.5 h-3.5" />
-              <span>Şema</span>
+              <span>Schematic</span>
             </button>
           </div>
 
@@ -197,8 +193,8 @@ export default function MapVisualizer({
             <button
               type="button"
               onClick={onOpenExportModal}
-              className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors"
-              title="Rotayı Dışa Aktar (KML / CSV / Liste)"
+              className="p-2 text-slate-600 hover:text-slate-950 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors"
+              title="Export route (Google Maps / KML / Text)"
             >
               <Download className="w-3.5 h-3.5" />
             </button>
@@ -206,8 +202,7 @@ export default function MapVisualizer({
         </div>
       </div>
 
-      {/* Interactive Free Map Canvas */}
-      <div className="relative h-[340px] sm:h-[420px] bg-slate-100 rounded-xl overflow-hidden border border-slate-200">
+      <div className="relative h-[340px] sm:h-[420px] bg-slate-100 rounded-xl overflow-hidden border border-slate-200/80">
         {mapMode === "street" ? (
           <InteractiveMap
             locations={visibleLocationsWithDay}
@@ -221,7 +216,7 @@ export default function MapVisualizer({
             {projectedPoints.length === 0 ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 space-y-2">
                 <Compass className="w-7 h-7 text-slate-300" />
-                <p className="text-xs text-slate-400">Haritada gösterilecek durak bulunamadı.</p>
+                <p className="text-xs text-slate-400">No stops available to display on the map.</p>
               </div>
             ) : (
               <svg viewBox="0 0 100 100" className="w-full h-full">
@@ -280,20 +275,19 @@ export default function MapVisualizer({
         )}
       </div>
 
-      {/* Selected Stop Preview + Step-by-Step Navigation Controls */}
       {activeLocation && (
         <div className="pt-3 border-t border-slate-100 space-y-2.5">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
                 {activeIdx !== -1 && (
-                  <span className="font-bold text-slate-900">
-                    Durak {activeIdx + 1}/{visibleLocationsWithDay.length}
+                  <span className="font-bold text-slate-950">
+                    Stop {activeIdx + 1}/{visibleLocationsWithDay.length}
                   </span>
                 )}
                 <span>·</span>
                 <span>{activeLocation.suggestedTime}</span>
-                {activeLocation.isNextDay && <span>· Ertesi gece</span>}
+                {activeLocation.isNextDay && <span>· Next night</span>}
                 <span>·</span>
                 <span>{activeLocation.duration}</span>
                 {activeLocation.category && STOP_CATEGORY_LABELS[activeLocation.category] && (
@@ -305,7 +299,7 @@ export default function MapVisualizer({
                   </>
                 )}
               </div>
-              <h4 className="text-sm font-bold text-slate-900 mt-1 truncate">
+              <h4 className="text-sm font-bold text-slate-950 mt-1 truncate font-display">
                 {activeLocation.name}
               </h4>
             </div>
@@ -315,16 +309,16 @@ export default function MapVisualizer({
                 <button
                   type="button"
                   onClick={() => handleStep(-1)}
-                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700"
-                  title="Önceki durak"
+                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 transition-colors"
+                  title="Previous stop"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => handleStep(1)}
-                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700"
-                  title="Sonraki durak"
+                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 transition-colors"
+                  title="Next stop"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -348,10 +342,10 @@ export default function MapVisualizer({
               <button
                 type="button"
                 onClick={() => onOpenPlaceGuide(activeLocation)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                <span>Detaylı Rehber &amp; Kaynaklar</span>
+                <span>Detailed Guide &amp; Sources</span>
               </button>
             )}
           </div>
