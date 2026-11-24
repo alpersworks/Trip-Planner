@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   DayPlan,
   PlanInputs,
@@ -47,10 +47,19 @@ export default function DayPromptBar({
   const [promptText, setPromptText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [lastNote, setLastNote] = useState<string | null>(null);
   const [suggestedSpots, setSuggestedSpots] = useState<LocationDetails[]>([]);
   const [sources, setSources] = useState<ExternalSource[]>([]);
   const [addedSpotNames, setAddedSpotNames] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    setError(null);
+    setLastFailedPrompt(null);
+    setLastNote(null);
+    setSuggestedSpots([]);
+    setSources([]);
+  }, [day.dayNumber]);
 
   const submitPrompt = async (textToRun: string) => {
     const trimmed = textToRun.trim();
@@ -58,6 +67,7 @@ export default function DayPromptBar({
 
     setIsSubmitting(true);
     setError(null);
+    setLastFailedPrompt(null);
     setLastNote(null);
     setSuggestedSpots([]);
     setSources([]);
@@ -86,6 +96,7 @@ export default function DayPromptBar({
       setPromptText("");
     } catch (err: any) {
       setError(err.message || "Something went wrong while processing your request.");
+      setLastFailedPrompt(trimmed);
     } finally {
       setIsSubmitting(false);
     }
@@ -168,9 +179,21 @@ export default function DayPromptBar({
       </div>
 
       {error && (
-        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          {lastFailedPrompt && (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => submitPrompt(lastFailedPrompt)}
+              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+            >
+              Try Again
+            </button>
+          )}
         </div>
       )}
 

@@ -665,7 +665,20 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                 required
                 className="px-3 h-10 border border-slate-200 rounded-lg text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
                 value={inputs.arrivalDate}
-                onChange={(e) => setInputs({ ...inputs, arrivalDate: e.target.value })}
+                onChange={(e) => {
+                  const newArrival = e.target.value;
+                  setInputs((prev) => {
+                    let nextDeparture = prev.departureDate;
+                    if (newArrival && (!prev.departureDate || prev.departureDate < newArrival)) {
+                      const d = new Date(`${newArrival}T12:00:00`);
+                      if (!isNaN(d.getTime())) {
+                        d.setDate(d.getDate() + 3);
+                        nextDeparture = d.toISOString().split("T")[0];
+                      }
+                    }
+                    return { ...prev, arrivalDate: newArrival, departureDate: nextDeparture };
+                  });
+                }}
               />
               <input
                 type="time"
@@ -685,6 +698,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
               <input
                 type="date"
                 required
+                min={inputs.arrivalDate || undefined}
                 className="px-3 h-10 border border-slate-200 rounded-lg text-xs bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-950 font-mono"
                 value={inputs.departureDate}
                 onChange={(e) => setInputs({ ...inputs, departureDate: e.target.value })}
