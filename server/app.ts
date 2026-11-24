@@ -11,11 +11,15 @@ const app = express();
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "2mb" }));
 
+function getApiKey(): string | undefined {
+  return process.env.GEMINI_API_KEY || process.env.Gemini_API_Key;
+}
+
 // Lightweight health check endpoint for verifying deployments
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
-    hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    hasApiKey: Boolean(getApiKey()),
   });
 });
 
@@ -48,7 +52,7 @@ function sanitizeText(value: unknown, maxLen: number): string {
 
 // Shared Gemini client with required telemetry header
 function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = getApiKey();
   if (!apiKey) {
     throw new Error("API key is not configured. Please check the GEMINI_API_KEY environment variable.");
   }
