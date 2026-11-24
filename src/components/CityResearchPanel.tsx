@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { DestinationInsights, PlanInputs, ResearchAnswer, UpcomingEvent } from "../types";
+import { postJson } from "../utils/apiClient";
 import {
   Calendar,
   MapPin,
@@ -44,22 +45,18 @@ export default function CityResearchPanel({
     setError(null);
 
     try {
-      const response = await fetch("/api/research", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJson<ResearchAnswer>(
+        "/api/research",
+        {
           query: clean,
           city: inputs.cities,
           country: inputs.country,
           arrivalDate: inputs.arrivalDate,
           departureDate: inputs.departureDate,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Unable to complete your research query.");
-      }
-      setHistory((prev) => [data as ResearchAnswer, ...prev]);
+        },
+        "Unable to complete your research query."
+      );
+      setHistory((prev) => [data, ...prev]);
       setQuery("");
     } catch (err: any) {
       setError(err.message || "Something went wrong while researching.");

@@ -6,6 +6,7 @@ import {
   DayModificationResponse,
   ExternalSource,
 } from "../types";
+import { postJson } from "../utils/apiClient";
 import {
   Send,
   Loader2,
@@ -62,23 +63,16 @@ export default function DayPromptBar({
     setSources([]);
 
     try {
-      const response = await fetch("/api/modify-day", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const result = await postJson<DayModificationResponse>(
+        "/api/modify-day",
+        {
           day,
           userRequest: trimmed,
           inputs,
           pace: inputs.pace || "orta",
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Unable to update this day's schedule.");
-      }
-
-      const result = data as DayModificationResponse;
+        },
+        "Unable to update this day's schedule."
+      );
       setLastNote(result.assistantNote);
       setSources(result.sources || []);
 

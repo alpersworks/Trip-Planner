@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { downloadKmlFile, buildGoogleMapsRouteUrl } from "./utils/googleMapsExport";
+import { postJson } from "./utils/apiClient";
 import {
   PACE_OPTIONS,
   STOP_CATEGORY_LABELS,
@@ -265,16 +266,11 @@ export default function App() {
     }
 
     try {
-      const response = await fetch("/api/generate-itinerary", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formInputs),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to generate itinerary.");
-      }
+      const data = await postJson<ItineraryData>(
+        "/api/generate-itinerary",
+        formInputs,
+        "Failed to generate itinerary."
+      );
 
       setItinerary(data);
       setMainView("route");
@@ -310,23 +306,18 @@ export default function App() {
     setError(null);
 
     try {
-      const response = await fetch("/api/expand-itinerary", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJson<ItineraryData>(
+        "/api/expand-itinerary",
+        {
           itinerary,
           travelStyle: inputs.travelStyle,
           cities: inputs.cities,
           country: inputs.country,
           districts: inputs.districts,
           pace: inputs.pace || "hizli",
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to add extra stops.");
-      }
+        },
+        "Failed to add extra stops."
+      );
 
       setItinerary(data);
       showToast("Added fresh stops to each day.");
@@ -461,10 +452,9 @@ export default function App() {
 
     try {
       const existingNames = itinerary.days.flatMap((d) => d.locations.map((l) => l.name));
-      const response = await fetch("/api/alternative", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJson<LocationDetails>(
+        "/api/alternative",
+        {
           currentPlaceName: currentLoc.name,
           travelStyle: inputs?.travelStyle,
           cities: inputs?.cities,
@@ -473,13 +463,9 @@ export default function App() {
           pace: inputs?.pace || "orta",
           suggestedTime: currentLoc.suggestedTime,
           existingNames,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Could not find an alternative stop.");
-      }
+        },
+        "Could not find an alternative stop."
+      );
 
       const alternativeLoc: LocationDetails = data;
       const targetDay = itinerary.days.find((d) => d.dayNumber === dayNum);

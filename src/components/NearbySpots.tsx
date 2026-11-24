@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { LocationDetails, NearbyPlace, ExternalSource, StopCategory } from "../types";
+import { postJson } from "../utils/apiClient";
 import {
   Utensils,
   Coffee,
@@ -67,10 +68,9 @@ export default function NearbySpots({
     setSources([]);
 
     try {
-      const response = await fetch("/api/nearby", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJson<{ places?: NearbyPlace[]; sources?: ExternalSource[] }>(
+        "/api/nearby",
+        {
           locationName: location.name,
           lat: location.lat,
           lng: location.lng,
@@ -78,13 +78,9 @@ export default function NearbySpots({
           country,
           category: categoryId,
           query,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Unable to fetch nearby places.");
-      }
+        },
+        "Unable to fetch nearby places."
+      );
 
       setSpots(data.places || []);
       setSources(data.sources || []);

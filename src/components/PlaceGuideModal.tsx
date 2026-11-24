@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { LocationDetails, PlaceGuideData } from "../types";
+import { postJson } from "../utils/apiClient";
 import {
   X,
   Loader2,
@@ -46,16 +47,11 @@ export default function PlaceGuideModal({
     setIsLoading(true);
     setError(null);
 
-    fetch("/api/place-guide", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ location, city, country, arrivalDate }),
-    })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Unable to load venue guide.");
-        return data as PlaceGuideData;
-      })
+    postJson<PlaceGuideData>(
+      "/api/place-guide",
+      { location, city, country, arrivalDate },
+      "Unable to load venue guide."
+    )
       .then((data) => {
         if (!cancelled) {
           setGuide(data);
