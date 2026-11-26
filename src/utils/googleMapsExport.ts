@@ -38,7 +38,14 @@ export function downloadKmlFile(locations: GoogleListLocation[], listTitle: stri
   const cleanTitle = (listTitle || "Trip List").replace(/[<>&'"]/g, "");
 
   const placemarks = locations
-    .filter((loc) => loc.lat && loc.lng)
+    .filter(
+      (loc) =>
+        typeof loc.lat === "number" &&
+        typeof loc.lng === "number" &&
+        Number.isFinite(loc.lat) &&
+        Number.isFinite(loc.lng) &&
+        !(loc.lat === 0 && loc.lng === 0)
+    )
     .map(
       (loc, idx) => `
     <Placemark>
@@ -68,4 +75,5 @@ export function downloadKmlFile(locations: GoogleListLocation[], listTitle: stri
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

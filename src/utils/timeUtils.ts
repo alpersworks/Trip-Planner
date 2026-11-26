@@ -176,13 +176,50 @@ export function calculateTargetLocationsForPace(
   return Math.max(meta.minStops, Math.min(meta.maxStops, raw));
 }
 
+export function isValidCoord(lat?: number, lng?: number): boolean {
+  return (
+    typeof lat === "number" &&
+    typeof lng === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    !(lat === 0 && lng === 0)
+  );
+}
+
+export function sortLocationsChronologically(
+  locations: LocationDetails[],
+  dayStartHour: string = "09:00"
+): LocationDetails[] {
+  const dayStartMin = parseExtendedMinutes(dayStartHour || "09:00");
+  return locations
+    .map((loc, idx) => {
+      const timeStr = String(loc.suggestedTime || "");
+      const startMatch = timeStr.match(/(\d{1,2}):(\d{2})/);
+      let sortKey = dayStartMin + idx * 60;
+      if (startMatch) {
+        const h = parseInt(startMatch[1], 10);
+        const m = parseInt(startMatch[2], 10);
+        let minutes = h * 60 + m;
+        if (loc.isNextDay && minutes < 12 * 60) {
+          minutes += 24 * 60;
+        } else if (minutes < dayStartMin - 30) {
+          minutes += 24 * 60;
+        }
+        sortKey = minutes;
+      }
+      return { loc, sortKey, idx };
+    })
+    .sort((a, b) => a.sortKey - b.sortKey || a.idx - b.idx)
+    .map((item) => item.loc);
+}
+
 export function calculateDistanceMeters(
   lat1: number,
   lng1: number,
   lat2: number,
   lng2: number
 ): number {
-  if (!lat1 || !lng1 || !lat2 || !lng2) return 0;
+  if (!isValidCoord(lat1, lng1) || !isValidCoord(lat2, lng2)) return 0;
   const R = 6371000;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLng = ((lng2 - lng1) * Math.PI) / 180;

@@ -49,6 +49,7 @@ import {
   STOP_CATEGORY_LABELS,
   formatExtendedHour,
   formatLegEstimate,
+  sortLocationsChronologically,
 } from "./utils/timeUtils";
 
 type MainView = "route" | "map" | "research" | "saved";
@@ -138,7 +139,7 @@ export default function App() {
   const [dayUndoHistory, setDayUndoHistory] = useState<Record<number, LocationDetails[][]>>({});
 
   // Loading states for individual actions
-  const [replacingLocName, setReplacingLocName] = useState<string | null>(null);
+  const [replacingLocKey, setReplacingLocKey] = useState<string | null>(null);
   const [isExpanding, setIsExpanding] = useState(false);
 
   // Inline confirm for clearing saved places
@@ -206,7 +207,11 @@ export default function App() {
       const updated = exists
         ? prev.map((p) => (p.id === exists.id ? newPlan : p))
         : [newPlan, ...prev];
-      localStorage.setItem("saved_travel_plans", JSON.stringify(updated));
+      try {
+        localStorage.setItem("saved_travel_plans", JSON.stringify(updated));
+      } catch {
+        // Ignore storage quota errors
+      }
       return updated;
     });
     showToast("Itinerary saved to your browser.");
@@ -215,18 +220,24 @@ export default function App() {
   const handleLoadPlan = (plan: (typeof savedPlans)[0]) => {
     setInputs(plan.inputs);
     setItinerary(plan.itinerary);
+    setError(null);
+    setDayUndoHistory({});
+    setActiveNearbyContext(null);
+    setActiveGuideLocation(null);
     setMainView("route");
     setSelectedDay(plan.itinerary.days?.[0]?.dayNumber ?? "all");
-    if (plan.itinerary.days?.[0]?.locations?.[0]) {
-      setActiveLocation(plan.itinerary.days[0].locations[0]);
-    }
+    setActiveLocation(plan.itinerary.days?.[0]?.locations?.[0] || null);
   };
 
   const handleDeletePlan = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     setSavedPlans((prev) => {
       const filtered = prev.filter((p) => p.id !== id);
-      localStorage.setItem("saved_travel_plans", JSON.stringify(filtered));
+      try {
+        localStorage.setItem("saved_travel_plans", JSON.stringify(filtered));
+      } catch {
+        // Ignore storage quota errors
+      }
       return filtered;
     });
   };
@@ -235,7 +246,11 @@ export default function App() {
     setSavedPlaces((prev) => {
       const isSaved = prev.some((p) => p.name === place.name);
       const updated = isSaved ? prev.filter((p) => p.name !== place.name) : [...prev, place];
-      localStorage.setItem("saved_travel_places", JSON.stringify(updated));
+      try {
+        localStorage.setItem("saved_travel_places", JSON.stringify(updated));
+      } catch {
+        // Ignore storage quota errors
+      }
       return updated;
     });
   };
@@ -353,19 +368,45 @@ export default function App() {
     showToast(`Day ${dayNumber} updated to match your request.`);
   };
 
-  const handleAddSpotToDay = (dayNumber: number, spot: LocationDetails) => {
+  const handleAddSpotToDay = (
+    dayNumber: number,
+    spot: LocationDetails,
+    afterLocationName?: string
+  ) => {
     if (!itinerary) return;
     const targetDay = itinerary.days.find((d) => d.dayNumber === dayNumber);
     if (!targetDay) return;
 
     pushUndoSnapshot(dayNumber, targetDay.locations);
 
-    const updatedLocs = [...targetDay.locations, { ...spot, isVisited: false, isIgnored: false }];
+    const newEntry: LocationDetails = { ...spot, isVisited: false, isIgnored: false };
+    let updatedLocs: LocationDetails[];
+    if (afterLocationName) {
+      const anchorIdx = targetDay.locations.findIndex((l) => l.name === afterLocationName);
+      if (anchorIdx !== -1) {
+        updatedLocs = [
+          ...targetDay.locations.slice(0, anchorIdx + 1),
+          newEntry,
+          ...targetDay.locations.slice(anchorIdx + 1),
+        ];
+      } else {
+        updatedLocs = sortLocationsChronologically(
+          [...targetDay.locations, newEntry],
+          targetDay.startHour || inputs?.globalStartHour || "09:00"
+        );
+      }
+    } else {
+      updatedLocs = sortLocationsChronologically(
+        [...targetDay.locations, newEntry],
+        targetDay.startHour || inputs?.globalStartHour || "09:00"
+      );
+    }
+
     const updatedDays = itinerary.days.map((d) =>
       d.dayNumber === dayNumber ? { ...d, locations: updatedLocs } : d
     );
     setItinerary({ ...itinerary, days: updatedDays });
-    setActiveLocation(spot);
+    setActiveLocation(newEntry);
     showToast(`Added "${spot.name}" to Day ${dayNumber}.`);
   };
 
@@ -387,17 +428,20 @@ export default function App() {
     showToast(`Restored Day ${dayNumber} to its previous state.`);
   };
 
-  const handleRemoveStop = (dayNumber: number, locName: string) => {
+  const handleRemoveStop = (dayNumber: number, locIndex: number, locName: string) => {
     if (!itinerary) return;
     const targetDay = itinerary.days.find((d) => d.dayNumber === dayNumber);
     if (!targetDay) return;
 
     pushUndoSnapshot(dayNumber, targetDay.locations);
-    const updatedLocs = targetDay.locations.filter((l) => l.name !== locName);
+    const updatedLocs = targetDay.locations.filter((_, idx) => idx !== locIndex);
     const updatedDays = itinerary.days.map((d) =>
       d.dayNumber === dayNumber ? { ...d, locations: updatedLocs } : d
     );
     setItinerary({ ...itinerary, days: updatedDays });
+    if (activeLocation?.name === locName) {
+      setActiveLocation(updatedLocs[Math.min(locIndex, updatedLocs.length - 1)] || null);
+    }
     showToast(`Removed "${locName}" from the route.`);
   };
 
@@ -430,25 +474,34 @@ export default function App() {
   };
 
   // 4. Toggle Visited
-  const handleToggleVisited = (dayNum: number, locName: string) => {
-    if (!itinerary) return;
-    const updatedDays = itinerary.days.map((day) =>
-      day.dayNumber === dayNum
-        ? {
-            ...day,
-            locations: day.locations.map((loc) =>
-              loc.name === locName ? { ...loc, isVisited: !loc.isVisited } : loc
-            ),
-          }
-        : day
-    );
-    setItinerary({ ...itinerary, days: updatedDays });
+  const handleToggleVisited = (dayNum: number, locIndex: number) => {
+    setItinerary((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        days: prev.days.map((day) =>
+          day.dayNumber === dayNum
+            ? {
+                ...day,
+                locations: day.locations.map((loc, idx) =>
+                  idx === locIndex ? { ...loc, isVisited: !loc.isVisited } : loc
+                ),
+              }
+            : day
+        ),
+      };
+    });
   };
 
   // 5. Request Alternative
-  const handleRequestAlternative = async (dayNum: number, currentLoc: LocationDetails) => {
+  const handleRequestAlternative = async (
+    dayNum: number,
+    locIndex: number,
+    currentLoc: LocationDetails
+  ) => {
     if (!itinerary) return;
-    setReplacingLocName(currentLoc.name);
+    const locKey = `${dayNum}-${locIndex}`;
+    setReplacingLocKey(locKey);
 
     try {
       const existingNames = itinerary.days.flatMap((d) => d.locations.map((l) => l.name));
@@ -467,34 +520,44 @@ export default function App() {
         "Could not find an alternative stop."
       );
 
-      const alternativeLoc: LocationDetails = data;
+      const alternativeLoc: LocationDetails = { ...data, isVisited: false, isIgnored: false };
       const targetDay = itinerary.days.find((d) => d.dayNumber === dayNum);
       if (targetDay) {
         pushUndoSnapshot(dayNum, targetDay.locations);
       }
-
-      const updatedDays = itinerary.days.map((day) =>
-        day.dayNumber === dayNum
-          ? {
-              ...day,
-              locations: day.locations.map((loc) =>
-                loc.name === currentLoc.name
-                  ? { ...alternativeLoc, isVisited: false, isIgnored: false }
-                  : loc
-              ),
-            }
-          : day
-      );
-
-      setItinerary({ ...itinerary, days: updatedDays });
+      setItinerary((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          days: prev.days.map((day) =>
+            day.dayNumber === dayNum
+              ? {
+                  ...day,
+                  locations: day.locations.map((loc, idx) =>
+                    idx === locIndex ? alternativeLoc : loc
+                  ),
+                }
+              : day
+          ),
+        };
+      });
       setActiveLocation(alternativeLoc);
       showToast(`Swapped with "${alternativeLoc.name}".`);
     } catch (err: any) {
       showToast(err.message || "Could not find an alternative.");
     } finally {
-      setReplacingLocName(null);
+      setReplacingLocKey((curr) => (curr === locKey ? null : curr));
     }
   };
+
+  useEffect(() => {
+    if (!isExportModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsExportModalOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isExportModalOpen]);
 
   // Export modal helpers
   const handleOpenExportModal = () => {
@@ -536,6 +599,7 @@ export default function App() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setIsCsvDownloaded(true);
     setTimeout(() => setIsCsvDownloaded(false), 2500);
   };
@@ -588,7 +652,7 @@ export default function App() {
 
           {/* Zone 2: Clean single-line navigation links */}
           {itinerary && (
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
               <button
                 type="button"
                 onClick={() => setMainView("route")}
@@ -644,7 +708,11 @@ export default function App() {
                 onClick={() => {
                   setItinerary(null);
                   setInputs(null);
+                  setError(null);
+                  setDayUndoHistory({});
                   setActiveLocation(null);
+                  setActiveNearbyContext(null);
+                  setActiveGuideLocation(null);
                   setMainView("route");
                 }}
                 className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-slate-950 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
@@ -908,7 +976,11 @@ export default function App() {
                                   type="button"
                                   onClick={() => {
                                     setSavedPlaces([]);
-                                    localStorage.removeItem("saved_travel_places");
+                                    try {
+                                      localStorage.removeItem("saved_travel_places");
+                                    } catch {
+                                      // Ignore storage errors
+                                    }
                                     setConfirmClearSaved(false);
                                     showToast("Cleared saved places.");
                                   }}
@@ -1088,7 +1160,7 @@ export default function App() {
                               {day.locations.map((loc, idx) => {
                                 const prevLoc = idx > 0 ? day.locations[idx - 1] : null;
                                 const legText = prevLoc ? formatLegEstimate(prevLoc, loc) : loc.transportFromPrev;
-                                const isReplacing = replacingLocName === loc.name;
+                                const isReplacing = replacingLocKey === `${day.dayNumber}-${idx}`;
                                 const isSelected = activeLocation?.name === loc.name;
                                 const isSaved = savedPlaces.some((p) => p.name === loc.name);
 
@@ -1154,7 +1226,7 @@ export default function App() {
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              handleRemoveStop(day.dayNumber, loc.name);
+                                              handleRemoveStop(day.dayNumber, idx, loc.name);
                                             }}
                                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-50 transition-colors"
                                             title="Remove stop from route"
@@ -1249,7 +1321,7 @@ export default function App() {
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              handleToggleVisited(day.dayNumber, loc.name);
+                                              handleToggleVisited(day.dayNumber, idx);
                                             }}
                                             className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
                                               loc.isVisited
@@ -1266,7 +1338,7 @@ export default function App() {
                                             disabled={isReplacing}
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              handleRequestAlternative(day.dayNumber, loc);
+                                              handleRequestAlternative(day.dayNumber, idx, loc);
                                             }}
                                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50 whitespace-nowrap"
                                           >
@@ -1389,7 +1461,11 @@ export default function App() {
             country={inputs?.country}
             onClose={() => setActiveNearbyContext(null)}
             onAddPlaceToRoute={(spot) =>
-              handleAddSpotToDay(activeNearbyContext.dayNumber, spot)
+              handleAddSpotToDay(
+                activeNearbyContext.dayNumber,
+                spot,
+                activeNearbyContext.location.name
+              )
             }
           />
         )}
@@ -1474,13 +1550,17 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     const text = exportLocations
                       .map((l, i) => `${i + 1}. ${l.suggestedTime} - ${l.name} (${l.address || ""})`)
                       .join("\n");
-                    navigator.clipboard.writeText(text);
-                    setIsListCopied(true);
-                    setTimeout(() => setIsListCopied(false), 2500);
+                    try {
+                      await navigator.clipboard.writeText(text);
+                      setIsListCopied(true);
+                      setTimeout(() => setIsListCopied(false), 2500);
+                    } catch {
+                      showToast("Could not access clipboard. Please download .CSV or .KML instead.");
+                    }
                   }}
                   className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition-colors"
                 >

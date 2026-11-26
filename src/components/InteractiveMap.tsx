@@ -1,7 +1,17 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import { LocationDetails } from "../types";
+import { isValidCoord } from "../utils/timeUtils";
 import { Layers, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 export interface RouteMetrics {
   distanceMeters: number;
@@ -74,18 +84,36 @@ export default function InteractiveMap({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const routesLayerRef = useRef<L.LayerGroup | null>(null);
-  const markerByNameRef = useRef<Map<string, L.Marker>>(new Map());
+  const markerByKeyRef = useRef<Map<string, L.Marker>>(new Map());
+  const failedTileStylesRef = useRef<Set<TileStyleKey>>(new Set());
   const onSelectRef = useRef(onSelectLocation);
   onSelectRef.current = onSelectLocation;
+  const onRouteMetricsChangeRef = useRef(onRouteMetricsChange);
+  onRouteMetricsChangeRef.current = onRouteMetricsChange;
+  const locationsRef = useRef(locations);
+  locationsRef.current = locations;
 
   const [tileStyle, setTileStyle] = useState<TileStyleKey>("osm");
+
+  // Stable key that changes only when actual stops/coordinates/day selection change (not when toggling isVisited)
+  const routeStructureKey = useMemo(
+    () =>
+      `${selectedDay}|` +
+      locations
+        .map(
+          (item) =>
+            `${item.dayNumber}:${item.index}:${item.color}:${item.location.name}:${item.location.lat}:${item.location.lng}`
+        )
+        .join("|"),
+    [locations, selectedDay]
+  );
 
   // Initialize Leaflet map once with ResizeObserver so tiles never collapse inside animated containers
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
 
-    const firstValid = locations.find((l) => l.location.lat && l.location.lng);
+    const firstValid = locations.find((l) => isValidCoord(l.location.lat, l.location.lng));
     const center: [number, number] = firstValid
       ? [firstValid.location.lat, firstValid.location.lng]
       : [41.0082, 28.9784];
@@ -118,11 +146,11 @@ export default function InteractiveMap({
       tileLayerRef.current = null;
       markersLayerRef.current = null;
       routesLayerRef.current = null;
-      markerByNameRef.current.clear();
+      markerByKeyRef.current.clear();
     };
   }, []);
 
-  // Load & switch free tile provider with automatic fallback if a provider errors
+  // Load & switch free tile provider with automatic fallback if a provider errors (bounded so offline never loops)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -141,13 +169,18 @@ export default function InteractiveMap({
       crossOrigin: true,
     });
 
+    layer.on("tileload", () => {
+      failedTileStylesRef.current.delete(tileStyle);
+    });
+
     layer.on("tileerror", () => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
       errorCount += 1;
-      // If multiple tiles fail on current provider, automatically switch to backup free provider
+      // If multiple tiles fail on current provider, try an untried backup free provider
       if (errorCount === 4) {
-        const currentIdx = TILE_ORDER.indexOf(tileStyle);
-        const nextStyle = TILE_ORDER[(currentIdx + 1) % TILE_ORDER.length];
-        if (nextStyle !== tileStyle) {
+        failedTileStylesRef.current.add(tileStyle);
+        const nextStyle = TILE_ORDER.find((s) => !failedTileStylesRef.current.has(s));
+        if (nextStyle && nextStyle !== tileStyle) {
           setTileStyle(nextStyle);
         }
       }
@@ -200,22 +233,19 @@ export default function InteractiveMap({
     const routesGroup = routesLayerRef.current;
     if (!map || !markersGroup || !routesGroup) return;
 
+    const currentLocations = locationsRef.current;
+    const controller = new AbortController();
     let cancelled = false;
     markersGroup.clearLayers();
     routesGroup.clearLayers();
-    markerByNameRef.current.clear();
+    markerByKeyRef.current.clear();
 
-    const validLocs = locations.filter(
-      (item) =>
-        typeof item.location.lat === "number" &&
-        typeof item.location.lng === "number" &&
-        !isNaN(item.location.lat) &&
-        !isNaN(item.location.lng) &&
-        (item.location.lat !== 0 || item.location.lng !== 0)
+    const validLocs = currentLocations.filter((item) =>
+      isValidCoord(item.location.lat, item.location.lng)
     );
 
     if (validLocs.length === 0) {
-      onRouteMetricsChange?.(null);
+      onRouteMetricsChangeRef.current?.(null);
       return;
     }
 
@@ -243,9 +273,9 @@ export default function InteractiveMap({
         zIndexOffset: isSelected ? 1000 : 10 + index,
       });
 
-      const escapedName = location.name.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const escapedTime = (location.suggestedTime || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const escapedAddr = (location.address || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const escapedName = escapeHtml(location.name || "");
+      const escapedTime = escapeHtml(location.suggestedTime || "");
+      const escapedAddr = escapeHtml(location.address || "");
 
       marker.bindPopup(
         `<div style="min-width:170px;max-width:230px;">
@@ -261,7 +291,7 @@ export default function InteractiveMap({
       });
 
       marker.addTo(markersGroup);
-      markerByNameRef.current.set(location.name, marker);
+      markerByKeyRef.current.set(`${dayNumber}-${index}-${location.name}`, marker);
     });
 
     if (bounds.isValid()) {
@@ -296,6 +326,7 @@ export default function InteractiveMap({
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ coordinates: group.coords, profile: "foot" }),
+                signal: controller.signal,
               });
               if (!res.ok) return null;
               const data = await res.json();
@@ -333,34 +364,37 @@ export default function InteractiveMap({
           });
 
           if (anyStreetRouted) {
-            onRouteMetricsChange?.({
+            onRouteMetricsChangeRef.current?.({
               distanceMeters: totalDist,
               durationSeconds: totalDur,
               isStreetRouted: true,
             });
           } else {
-            onRouteMetricsChange?.(null);
+            onRouteMetricsChangeRef.current?.(null);
           }
         });
       } else {
-        onRouteMetricsChange?.(null);
+        onRouteMetricsChangeRef.current?.(null);
       }
     } else {
-      onRouteMetricsChange?.(null);
+      onRouteMetricsChangeRef.current?.(null);
     }
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [locations, selectedDay]);
+  }, [routeStructureKey]);
 
-  // Highlight & pan smoothly when activeLocation changes without resetting map bounds or routes
+  // Highlight & pan smoothly when activeLocation or visited flags change without resetting map bounds or routes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     locations.forEach((item) => {
-      const marker = markerByNameRef.current.get(item.location.name);
+      const marker = markerByKeyRef.current.get(
+        `${item.dayNumber}-${item.index}-${item.location.name}`
+      );
       if (!marker) return;
       const isSelected = activeLocation?.name === item.location.name;
       const isVisited = Boolean(item.location.isVisited);
@@ -374,17 +408,21 @@ export default function InteractiveMap({
       marker.setIcon(createMarkerIcon(badgeLabel, hex, isSelected, isVisited));
       marker.setZIndexOffset(isSelected ? 1000 : 10 + item.index);
     });
+  }, [activeLocation, locations, selectedDay]);
 
-    if (activeLocation && activeLocation.lat && activeLocation.lng) {
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !activeLocation) return;
+    if (isValidCoord(activeLocation.lat, activeLocation.lng)) {
       map.panTo([activeLocation.lat, activeLocation.lng], { animate: true, duration: 0.35 });
     }
-  }, [activeLocation, locations, selectedDay]);
+  }, [activeLocation]);
 
   const handleFitBounds = () => {
     const map = mapRef.current;
     if (!map) return;
     const coords = locations
-      .filter((l) => l.location.lat && l.location.lng)
+      .filter((l) => isValidCoord(l.location.lat, l.location.lng))
       .map((l) => [l.location.lat, l.location.lng] as [number, number]);
     if (coords.length > 0) {
       map.fitBounds(L.latLngBounds(coords), { padding: [36, 36], maxZoom: 15 });
@@ -392,6 +430,7 @@ export default function InteractiveMap({
   };
 
   const cycleTileStyle = () => {
+    failedTileStylesRef.current.clear();
     const idx = TILE_ORDER.indexOf(tileStyle);
     setTileStyle(TILE_ORDER[(idx + 1) % TILE_ORDER.length]);
   };

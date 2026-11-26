@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { LocationDetails, NearbyPlace, ExternalSource, StopCategory } from "../types";
 import { postJson } from "../utils/apiClient";
 import {
@@ -54,6 +54,7 @@ export default function NearbySpots({
   const [addedNames, setAddedNames] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const handleCategorySelect = (categoryId: string) => {
     setActiveCategory(categoryId);
@@ -62,6 +63,7 @@ export default function NearbySpots({
   };
 
   const fetchNearbySpots = async (categoryId: string, query: string) => {
+    const reqId = ++requestIdRef.current;
     setIsLoading(true);
     setError(null);
     setSpots([]);
@@ -82,12 +84,16 @@ export default function NearbySpots({
         "Unable to fetch nearby places."
       );
 
+      if (reqId !== requestIdRef.current) return;
       setSpots(data.places || []);
       setSources(data.sources || []);
     } catch (err: any) {
+      if (reqId !== requestIdRef.current) return;
       setError(err.message || "Something went wrong.");
     } finally {
-      setIsLoading(false);
+      if (reqId === requestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -138,11 +144,17 @@ export default function NearbySpots({
   };
 
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = "unset";
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
     };
-  }, []);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onClose]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

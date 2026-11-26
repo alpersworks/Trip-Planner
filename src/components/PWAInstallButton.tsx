@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Smartphone, Download, X, Copy, Check, Share2 } from "lucide-react";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 
@@ -6,6 +6,15 @@ export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, isSamsungBrowser, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useEffect(() => {
+    if (!showGuide) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowGuide(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showGuide]);
 
   if (isInstalled) {
     return null;
@@ -22,11 +31,15 @@ export const PWAInstallButton: React.FC = () => {
     setShowGuide(true);
   };
 
-  const handleCopyUrl = () => {
+  const handleCopyUrl = async () => {
     const url = window.location.href;
-    navigator.clipboard.writeText(url);
-    setCopiedUrl(true);
-    setTimeout(() => setCopiedUrl(false), 2500);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2500);
+    } catch {
+      // Clipboard API unavailable (e.g. non-secure context or denied permission)
+    }
   };
 
   return (
@@ -47,8 +60,14 @@ export const PWAInstallButton: React.FC = () => {
       </button>
 
       {showGuide && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/55 backdrop-blur-xs p-0 sm:p-4">
-          <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+        <div
+          onClick={() => setShowGuide(false)}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/55 backdrop-blur-xs p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <img

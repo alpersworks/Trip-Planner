@@ -337,79 +337,10 @@ function normalizeDayLocations(
 
 function addDaysToIsoDate(isoDate: string, offset: number): string | undefined {
   if (!isoDate) return undefined;
-  const d = new Date(`${isoDate}T12:00:00`);
+  const d = new Date(`${isoDate}T12:00:00Z`);
   if (isNaN(d.getTime())) return undefined;
-  d.setDate(d.getDate() + offset);
+  d.setUTCDate(d.getUTCDate() + offset);
   return d.toISOString().split("T")[0];
-}
-
-// Fetch real web-grounded destination insights & upcoming events for the travel dates
-async function fetchDestinationInsights(params: {
-  country: string;
-  cities: string;
-  districts?: string;
-  arrivalDate?: string;
-  departureDate?: string;
-}) {
-  const { country, cities, districts, arrivalDate, departureDate } = params;
-  const locationLabel = districts ? `${districts}, ${cities}, ${country}` : `${cities}, ${country}`;
-  const dateRangeText =
-    arrivalDate && departureDate
-      ? `between ${arrivalDate} and ${departureDate}`
-      : "in the coming weeks";
-
-  const prompt = `
-    Perform a live web search for "${locationLabel}" ${dateRangeText}.
-    Research specifically:
-    1. Real events, concerts, exhibitions, festivals, street markets, theater/cinema screenings, or seasonal happenings occurring ${dateRangeText}. If exact dated events are sparse, include notable recurring/seasonal exhibitions or markets active during that month.
-    2. Practical airport transfer and local public transit card/ticket overview.
-    3. Expected seasonal weather and packing/planning advice for those dates.
-    4. Four genuinely practical local tips (tickets, payments, tipping, opening-hour quirks, tourist traps to avoid).
-
-    Return ONLY valid JSON in natural, fluent English (no extra commentary):
-    {
-      "events": [
-        {
-          "name": "Event Name",
-          "dateRange": "Date or seasonal window",
-          "venue": "Venue / District",
-          "category": "Concert / Exhibition / Festival / Market / Show",
-          "description": "Concise 1-2 sentence description"
-        }
-      ],
-      "transportSummary": "Practical 2-sentence summary on airport transfer and local transit passes",
-      "weatherOrSeasonNote": "Practical 1-2 sentence note on expected weather and clothing",
-      "localTips": ["Tip 1", "Tip 2", "Tip 3", "Tip 4"]
-    }
-  `;
-
-  const monthBucket = arrivalDate ? arrivalDate.slice(0, 7) : "any";
-  const cacheKey = `en|${country}|${cities}|${districts || ""}|${monthBucket}`.toLowerCase();
-  const cached = insightsCache.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  try {
-    const response = await generateContentWithRetry(prompt, {
-      responseMimeType: "application/json",
-    });
-    const sources = extractGroundingSources(response);
-    const parsed = extractJsonFromText(response.text || "{}");
-
-    const result = {
-      events: Array.isArray(parsed.events) ? parsed.events.slice(0, 6) : [],
-      localTips: Array.isArray(parsed.localTips) ? parsed.localTips.slice(0, 6) : [],
-      transportSummary: parsed.transportSummary || "",
-      weatherOrSeasonNote: parsed.weatherOrSeasonNote || "",
-      sources,
-    };
-    insightsCache.set(cacheKey, result);
-    return result;
-  } catch (err) {
-    console.warn("[Events & External Sources] Live research failed:", err);
-    return undefined;
-  }
 }
 
 // 1. Generate Itinerary Endpoint
@@ -440,16 +371,19 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     }
 
     const itineraryCacheKey = JSON.stringify({
-      lang: "en-v3",
+      lang: "en-v4",
       country: country.toLowerCase(),
       cities: cities.toLowerCase(),
       districts: districts.toLowerCase(),
       accommodation: accommodation.toLowerCase(),
       arrivalDate,
+      arrivalTime,
       departureDate,
+      departureTime,
       planType,
       daysCount,
       travelStyle,
+      travelStyles: Array.isArray(travelStyles) ? travelStyles : [],
       pace,
       globalStartHour,
       globalEndHour,
@@ -463,7 +397,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
     const paceRules = getPaceRules(pace);
 
-    let totalDays = Number(daysCount) || 3;
+    let totalDays = Math.max(1, Math.min(14, Math.round(Number(daysCount) || 3)));
     let computedTotalHours = totalDays * 24;
     let computedAvailableHours = totalDays * 10;
 
@@ -780,7 +714,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
           throw new Error("Empty itinerary response received. Please try again.");
         }
 
-        const chunkParsed = JSON.parse(rawText);
+        const chunkParsed = extractJsonFromText(rawText);
         if (chunkIdx === 0) {
           parsedTotalHours = chunkParsed.totalHours;
           parsedAvailableHours = chunkParsed.availableHours;
@@ -829,7 +763,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
             responseSchema: buildItinerarySchema(chunk.length, false),
           });
           if (chunkRes.text) {
-            const chunkParsed = JSON.parse(chunkRes.text);
+            const chunkParsed = extractJsonFromText(chunkRes.text);
             const chunkDays: any[] = Array.isArray(chunkParsed.days) ? chunkParsed.days : [];
             ingestChunkDays(chunk, chunkDays);
           }
@@ -1329,7 +1263,15 @@ app.post("/api/alternative", interactiveLimiter, async (req, res) => {
       throw new Error("Could not generate an alternative stop.");
     }
 
-    res.json(JSON.parse(response.text));
+    const parsedAlt = extractJsonFromText(response.text);
+    const [normalizedAlt] = normalizeDayLocations(
+      [parsedAlt],
+      "09:00",
+      districts || cities || "",
+      country || ""
+    );
+
+    res.json(normalizedAlt || parsedAlt);
   } catch (error: any) {
     console.error("Alternative error:", error);
     res.status(500).json({ error: error.message || "Failed to generate an alternative stop." });
@@ -1349,7 +1291,10 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
       dayNumber: d.dayNumber,
       startHour: d.startHour || "09:00",
       endHour: formatExtendedHourLabel(d.endHour || "23:00"),
-      existing: d.locations.map((l: any) => ({ name: l.name, time: l.suggestedTime })),
+      existing: (Array.isArray(d.locations) ? d.locations : []).map((l: any) => ({
+        name: l?.name || "",
+        time: l?.suggestedTime || "",
+      })),
     }));
 
     const prompt = `
@@ -1417,17 +1362,20 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
       },
     });
 
-    const parsed = JSON.parse(response.text || "{}");
+    const parsed = extractJsonFromText(response.text || "{}");
 
     const updatedDays = itinerary.days.map((origDay: any) => {
+      const origLocations = Array.isArray(origDay.locations) ? origDay.locations : [];
       const expansion = parsed.days?.find((d: any) => d.dayNumber === origDay.dayNumber);
-      const existingNames = new Set(origDay.locations.map((l: any) => l.name.toLowerCase().trim()));
-      const fresh = (expansion?.newLocations || [])
-        .filter((l: any) => !existingNames.has(l.name.toLowerCase().trim()))
+      const existingNames = new Set(
+        origLocations.map((l: any) => String(l?.name || "").toLowerCase().trim())
+      );
+      const fresh = (Array.isArray(expansion?.newLocations) ? expansion.newLocations : [])
+        .filter((l: any) => l?.name && !existingNames.has(String(l.name).toLowerCase().trim()))
         .map((l: any) => ({ ...l, isVisited: false, isIgnored: false }));
 
       const merged = normalizeDayLocations(
-        [...origDay.locations, ...fresh],
+        [...origLocations, ...fresh],
         origDay.startHour || "09:00",
         districts || cities || "",
         country || ""

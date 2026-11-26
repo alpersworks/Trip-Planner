@@ -130,16 +130,15 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
     availableHours: number;
     daysDiff: number;
   } | null>(null);
+  const [formValidationError, setFormValidationError] = useState<string | null>(null);
 
   // Destination lookup helpers
-  const matchedCountryKey =
-    Object.keys(DESTINATIONS).find(
-      (c) => c.toLowerCase() === inputs.country.trim().toLowerCase()
-    ) ||
-    Object.keys(DESTINATIONS).find((c) =>
-      c.toLowerCase().includes(inputs.country.trim().toLowerCase())
-    ) ||
-    null;
+  const trimmedCountry = inputs.country.trim().toLowerCase();
+  const matchedCountryKey = trimmedCountry
+    ? Object.keys(DESTINATIONS).find((c) => c.toLowerCase() === trimmedCountry) ||
+      Object.keys(DESTINATIONS).find((c) => c.toLowerCase().includes(trimmedCountry)) ||
+      null
+    : null;
 
   const countriesList = Object.keys(DESTINATIONS);
   const filteredCountries = countriesList.filter((c) =>
@@ -243,13 +242,18 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
     setDistricts(updatedDistricts.join(", "));
   };
 
-  // Set default dates
+  // Set default dates in user's local timezone (avoids UTC yesterday shift after midnight)
   useEffect(() => {
+    const formatLocalIsoDate = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
     const today = new Date();
-    const formattedToday = today.toISOString().split("T")[0];
-    const threeDaysLater = new Date();
-    threeDaysLater.setDate(today.getDate() + 3);
-    const formattedFuture = threeDaysLater.toISOString().split("T")[0];
+    const formattedToday = formatLocalIsoDate(today);
+    const threeDaysLater = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 3);
+    const formattedFuture = formatLocalIsoDate(threeDaysLater);
 
     setInputs((prev) => ({
       ...prev,
@@ -259,6 +263,14 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
   }, []);
 
   // Calculate dynamic flight transit details
+  const hasInvalidDateRange = Boolean(
+    inputs.arrivalDate &&
+      inputs.departureDate &&
+      inputs.arrivalTime &&
+      inputs.departureTime &&
+      !calcSummary
+  );
+
   useEffect(() => {
     if (inputs.arrivalDate && inputs.departureDate && inputs.arrivalTime && inputs.departureTime) {
       const start = new Date(`${inputs.arrivalDate}T${inputs.arrivalTime}`);
@@ -271,17 +283,14 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
         const daysDiff = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
 
         setCalcSummary({ totalHours, availableHours, daysDiff });
-
-        if (inputs.planType === "days") {
-          setInputs((prev) => ({ ...prev, daysCount: Math.min(14, daysDiff) }));
-        }
+        setFormValidationError(null);
       } else {
         setCalcSummary(null);
       }
     } else {
       setCalcSummary(null);
     }
-  }, [inputs.arrivalDate, inputs.arrivalTime, inputs.departureDate, inputs.departureTime, inputs.planType]);
+  }, [inputs.arrivalDate, inputs.arrivalTime, inputs.departureDate, inputs.departureTime]);
 
   // Safe handler when start hour changes: ensure endHour stays strictly after startHour + 2h
   const handleGlobalStartChange = (newStart: string) => {
@@ -294,8 +303,11 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
     }
   };
 
-  // Keep dayHours synced with dayCount, global hours, and pace
-  const actualDaysCount = inputs.planType === "days" ? inputs.daysCount : calcSummary?.daysDiff || 3;
+  // Keep dayHours synced with dayCount (clamped to backend 1..14 limit), global hours, and pace
+  const actualDaysCount =
+    inputs.planType === "days"
+      ? Math.max(1, Math.min(14, inputs.daysCount))
+      : Math.max(1, Math.min(14, calcSummary?.daysDiff || 3));
   useEffect(() => {
     setDayHours((prev) => {
       const updated = [...prev];
@@ -346,13 +358,33 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const finalStyles = isCustomStyleActive ? [customStyle] : selectedStyles;
+    const cleanCountry = inputs.country.trim();
+    const cleanCities = inputs.cities.trim();
+    if (!cleanCountry || !cleanCities) {
+      setFormValidationError("Please enter both a destination country and at least one city.");
+      return;
+    }
+    if (hasInvalidDateRange) {
+      setFormValidationError("Departure date and time must be after your arrival date and time.");
+      return;
+    }
+    const cleanCustomStyle = customStyle.trim();
+    if (isCustomStyleActive && !cleanCustomStyle) {
+      setFormValidationError("Please enter your custom trip theme or switch back to presets.");
+      return;
+    }
+    setFormValidationError(null);
+
+    const finalStyles = isCustomStyleActive ? [cleanCustomStyle] : selectedStyles;
     const styleDescription = isCustomStyleActive
-      ? customStyle
+      ? cleanCustomStyle
       : finalStyles.map((style, idx) => `${idx + 1}. ${style}`).join(", ");
 
     onSubmit({
       ...inputs,
+      country: cleanCountry,
+      cities: cleanCities,
+      accommodation: inputs.accommodation.trim(),
       travelStyle: styleDescription || "General Highlights",
       travelStyles: finalStyles,
       pace,
@@ -648,12 +680,16 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
             <Clock className="w-4 h-4 text-slate-500" />
             <span>Travel Dates &amp; Flight Times</span>
           </div>
-          {calcSummary && (
+          {calcSummary ? (
             <div className="text-xs text-slate-500 font-mono tabular-nums">
               {calcSummary.totalHours}h total · ~{calcSummary.availableHours}h net exploration ·{" "}
               {calcSummary.daysDiff} {calcSummary.daysDiff === 1 ? "day" : "days"}
             </div>
-          )}
+          ) : hasInvalidDateRange ? (
+            <div className="text-xs font-medium text-rose-600">
+              Departure must be after arrival
+            </div>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1075,6 +1111,11 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
       </div>
 
       {/* Submit */}
+      {formValidationError && (
+        <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-medium">
+          {formValidationError}
+        </div>
+      )}
       <div className="pt-6 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-xs text-slate-500">
           Upcoming local events and practical transit insights for your dates are gathered automatically.

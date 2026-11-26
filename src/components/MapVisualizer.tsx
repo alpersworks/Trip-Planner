@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { ItineraryData, LocationDetails } from "../types";
 import {
   MapPin,
@@ -11,7 +11,7 @@ import {
   Globe,
 } from "lucide-react";
 import InteractiveMap, { RouteMetrics } from "./InteractiveMap";
-import { STOP_CATEGORY_LABELS, calculateDistanceMeters } from "../utils/timeUtils";
+import { STOP_CATEGORY_LABELS, calculateDistanceMeters, isValidCoord } from "../utils/timeUtils";
 
 interface MapVisualizerProps {
   itinerary: ItineraryData;
@@ -36,6 +36,12 @@ export default function MapVisualizer({
 }: MapVisualizerProps) {
   const [mapMode, setMapMode] = useState<"street" | "vector">("street");
   const [streetMetrics, setStreetMetrics] = useState<RouteMetrics | null>(null);
+
+  useEffect(() => {
+    if (mapMode === "vector") {
+      setStreetMetrics(null);
+    }
+  }, [mapMode, selectedDay]);
 
   const visibleLocationsWithDay = useMemo(() => {
     const list: { location: LocationDetails; dayNumber: number; color: string; index: number }[] = [];
@@ -101,13 +107,16 @@ export default function MapVisualizer({
   };
 
   const projectedPoints = useMemo(() => {
-    if (visibleLocationsWithDay.length === 0) return [];
+    const valid = visibleLocationsWithDay.filter((p) =>
+      isValidCoord(p.location.lat, p.location.lng)
+    );
+    if (valid.length === 0) return [];
     let minLat = Infinity;
     let maxLat = -Infinity;
     let minLng = Infinity;
     let maxLng = -Infinity;
 
-    visibleLocationsWithDay.forEach((p) => {
+    valid.forEach((p) => {
       if (p.location.lat < minLat) minLat = p.location.lat;
       if (p.location.lat > maxLat) maxLat = p.location.lat;
       if (p.location.lng < minLng) minLng = p.location.lng;
@@ -117,7 +126,7 @@ export default function MapVisualizer({
     const latSpan = maxLat - minLat || 0.01;
     const lngSpan = maxLng - minLng || 0.01;
 
-    return visibleLocationsWithDay.map((p) => ({
+    return valid.map((p) => ({
       ...p,
       x: 14 + ((p.location.lng - minLng) / lngSpan) * 72,
       y: 86 - ((p.location.lat - minLat) / latSpan) * 72,

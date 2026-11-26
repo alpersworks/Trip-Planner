@@ -145,7 +145,7 @@ function getPhotonConfig(category: string): {
       return { defaultQuery: "cafe", osmTags: ["amenity:cafe", "shop:coffee"], deltaDeg: 0.025 };
     case "atistirmalik":
       return {
-        defaultQuery: "gelato bakery",
+        defaultQuery: "bakery",
         osmTags: ["amenity:ice_cream", "shop:bakery", "shop:pastry", "amenity:fast_food"],
         deltaDeg: 0.025,
       };
@@ -402,17 +402,119 @@ export async function fetchFreeNearbyFromOSM(params: {
   }
 }
 
+const WIKI_STOP_WORDS = new Set([
+  "the",
+  "of",
+  "and",
+  "in",
+  "at",
+  "to",
+  "for",
+  "la",
+  "le",
+  "les",
+  "de",
+  "del",
+  "della",
+  "di",
+  "da",
+  "al",
+  "el",
+  "il",
+  "lo",
+  "der",
+  "die",
+  "das",
+  "san",
+  "saint",
+  "st",
+  "new",
+  "old",
+  "city",
+  "town",
+  "culture",
+  "history",
+  "list",
+  "restaurant",
+  "trattoria",
+  "osteria",
+  "pizzeria",
+  "cafe",
+  "coffee",
+  "bar",
+  "pub",
+  "hotel",
+  "bakery",
+  "gelateria",
+]);
+
+function normalizeWikiTokens(text: string): string[] {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+}
+
+function isRelevantWikiTitle(
+  placeName: string,
+  wikiTitle: string,
+  city?: string,
+  country?: string
+): boolean {
+  const normPlace = normalizeWikiTokens(placeName).join(" ");
+  const normTitle = normalizeWikiTokens(wikiTitle).join(" ");
+  if (!normPlace || !normTitle) return false;
+
+  // Exact or direct substring match of the full place name (excluding generic city/country names)
+  const cityNorm = city ? normalizeWikiTokens(city).join(" ") : "";
+  const countryNorm = country ? normalizeWikiTokens(country).join(" ") : "";
+  if (normTitle === cityNorm || normTitle === countryNorm) return false;
+  if (normTitle.startsWith("culture of ") || normTitle.startsWith("history of ") || normTitle.startsWith("list of ")) {
+    return false;
+  }
+
+  if (normTitle === normPlace) return true;
+  if (normPlace.length >= 5 && (normTitle.includes(normPlace) || normPlace.includes(normTitle))) {
+    // Ensure a short generic title like "Rome" or "Pizza" doesn't match a full venue name
+    const titleTokens = normalizeWikiTokens(wikiTitle).filter((t) => !WIKI_STOP_WORDS.has(t));
+    if (titleTokens.length === 0) return false;
+    if (titleTokens.length === 1 && (titleTokens[0] === cityNorm || titleTokens[0] === countryNorm)) {
+      return false;
+    }
+    return true;
+  }
+
+  const cityTokens = new Set(normalizeWikiTokens(city || ""));
+  const countryTokens = new Set(normalizeWikiTokens(country || ""));
+  const placeDistinctive = normalizeWikiTokens(placeName).filter(
+    (t) => !WIKI_STOP_WORDS.has(t) && !cityTokens.has(t) && !countryTokens.has(t)
+  );
+  const titleTokens = new Set(normalizeWikiTokens(wikiTitle));
+
+  if (placeDistinctive.length === 0) return false;
+
+  const matchedCount = placeDistinctive.filter((t) => titleTokens.has(t)).length;
+  const overlapRatio = matchedCount / placeDistinctive.length;
+  return matchedCount >= 1 && overlapRatio >= 0.5;
+}
+
 async function searchWikipediaSummary(
   lang: "en",
-  searchTerm: string
+  placeName: string,
+  city?: string,
+  country?: string
 ): Promise<{ title: string; extract: string; url: string } | null> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 4500);
+  const searchTerm = [placeName, city].filter(Boolean).join(" ");
 
   try {
     const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
       searchTerm
-    )}&srlimit=1&format=json&utf8=1`;
+    )}&srlimit=5&format=json&utf8=1`;
     const searchRes = await fetch(searchUrl, {
       headers: { "User-Agent": "TripPlannerAlpersWorks/1.0" },
       signal: controller.signal,
@@ -422,7 +524,10 @@ async function searchWikipediaSummary(
       return null;
     }
     const searchData: any = await searchRes.json();
-    const topHit = searchData?.query?.search?.[0];
+    const hits: any[] = Array.isArray(searchData?.query?.search) ? searchData.query.search : [];
+    const topHit = hits.find(
+      (h) => typeof h?.title === "string" && isRelevantWikiTitle(placeName, h.title, city, country)
+    );
     if (!topHit?.title) {
       clearTimeout(timeoutId);
       return null;
@@ -480,12 +585,12 @@ async function fetchOsmDetailsForPoint(lat?: number, lng?: number, name?: string
     if (!res.ok) return null;
     const data: any = await res.json();
     const elements: any[] = Array.isArray(data?.elements) ? data.elements : [];
-    const targetLower = (name || "").toLowerCase();
-    const match =
-      elements.find((e) => {
-        const n = String(e?.tags?.name || "").toLowerCase();
-        return n && (n.includes(targetLower) || targetLower.includes(n));
-      }) || elements[0];
+    const targetLower = (name || "").trim().toLowerCase();
+    if (!targetLower) return null;
+    const match = elements.find((e) => {
+      const n = String(e?.tags?.name || "").trim().toLowerCase();
+      return n && (n.includes(targetLower) || targetLower.includes(n));
+    });
     return match?.tags || null;
   } catch {
     clearTimeout(timeoutId);
@@ -508,9 +613,8 @@ export async function fetchFreePlaceGuide(params: {
   const { name, description, anecdote, practicalTip, transportFromPrev, lat, lng, city, country } =
     params;
 
-  const queryWithCity = [name, city].filter(Boolean).join(" ");
   const [enWiki, osmTags] = await Promise.all([
-    searchWikipediaSummary("en", queryWithCity),
+    searchWikipediaSummary("en", name, city, country),
     fetchOsmDetailsForPoint(lat, lng, name),
   ]);
 
