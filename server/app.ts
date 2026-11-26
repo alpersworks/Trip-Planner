@@ -5,6 +5,7 @@ import {
   fetchFreeNearbyFromOSM,
   fetchFreePlaceGuide,
   searchLocationsFromPhoton,
+  enrichLocationsWithOpeningHours,
 } from "./freeData.js";
 import { TtlCache, createRateLimiter } from "./cacheAndLimits.js";
 
@@ -504,7 +505,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     }
 
     const itineraryCacheKey = JSON.stringify({
-      lang: "en-v4",
+      lang: "en-v5",
       country: country.toLowerCase(),
       cities: cities.toLowerCase(),
       districts: districts.toLowerCase(),
@@ -660,24 +661,32 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       ### DAY-BY-DAY SCHEDULE & LATE-NIGHT CONTINUATION RULES (CRITICAL):
       ${formatDaySpecsText(specs)}
 
-      STRICT CHRONOLOGICAL RULES:
+      STRICT CHRONOLOGICAL & OPENING-HOURS RULES (CRITICAL):
       1. Every day MUST start at its specified morning start hour (e.g., 09:00 or 10:00) and flow strictly forward (morning → afternoon → evening → late night).
-      2. If a day ends at "00:00 (Midnight)" or "01:00 / 02:00 / 03:00 / 04:00 (Next Night)", those post-midnight hours are the CONTINUATION OF THAT SAME EVENING!
+      2. NEVER schedule a venue outside its real opening hours! Especially NEVER place a shop, boutique, museum, bakery, or standard café/restaurant that closes at 20:00–22:00 into a late-night slot (23:00–05:00).
+      3. If a day ends at "00:00 (Midnight)" or "01:00 / 02:00 / 03:00 / 04:00 / 05:00 (Next Night)", those post-midnight hours are the CONTINUATION OF THAT SAME EVENING:
          - NEVER schedule 03:00 before 09:00 in reverse order.
-         - Correct example: 09:30 → 11:00 → ... → 21:00 → 22:45 → 00:15 → 01:45 → 03:00.
-         - Mark all post-00:00 stops with "isNextDay": true and ONLY recommend places realistically open at that hour (cocktail bars, live music, pubs, late-night street food/diners, illuminated night viewpoints, night walks, 24-hour bakeries/cafés).
-      3. In flight mode, factor in landing time (+1 hr buffer on Day 1) and departure flight (-3.5 hr buffer on the final day) whenever it produces a sensible day flow.
+         - Correct example: 09:30 → 11:00 → ... → 21:00 → 22:45 → 00:15 → 01:45 → 03:00 → 04:00.
+         - Mark all post-00:00 stops with "isNextDay": true.
+         - For 00:00–05:00 slots, ONLY recommend places genuinely open at that exact hour: authentic 24/7 diners/soup houses/street-food spots (e.g., 24h çorbacı/kokoreççi in Istanbul, 24h diners/ramen shops), late-night clubs/music bars genuinely open until 03:00–05:00, or open-access illuminated landmarks, waterfront promenades, bridges, squares, and night viewpoints.
+         - Fill "openingHours" honestly (e.g., "09:00-19:00", "24/7", "18:00-04:00"). If you are not certain of a venue's exact hours, output "Unknown" — never fabricate 24/7 hours for a venue that closes in the evening.
+      4. In flight mode, factor in landing time (+1 hr buffer on Day 1) and departure flight (-3.5 hr buffer on the final day) whenever it produces a sensible day flow.
 
-      ### HUMAN-CENTERED ROUTE RULES:
+      ### HUMAN-CENTERED ROUTE & GEOGRAPHIC DIVERSITY RULES:
       - Even if the traveler didn't choose "Food & Drink", real people still eat during a 12–18 hour day! Keep the primary focus aligned with their chosen themes, while naturally weaving in lunch, dinner, and (especially on Fast/Packed pace) quick coffee, gelato, local pastry, or street-food stops.
       - Sequence stops geographically so each stop chains smoothly to the next on foot or via short transit hops.
-      - Include realistic transit from the previous stop ("transportFromPrev", e.g., "6 min walk", "Metro Line 2 · 2 stops"; use "Start of day" for the first stop) and a genuinely useful "practicalTip" (e.g., "Book timed entry online to skip the 30-min queue").
+      - Include realistic transit from the previous stop ("transportFromPrev", e.g., "6 min walk", "Metro Line 2 · 2 stops", "Ferry · 20 min"; use "Start of day" for the first stop) and a genuinely useful "practicalTip" (e.g., "Book timed entry online to skip the 30-min queue").
       ${
         specs.some((s) => s.city || s.district)
           ? `- STRICT PER-DAY AREA BOUNDARY: Whenever a day specifies an "ASSIGNED LOCATION" above, ALL venues for that day MUST be located strictly inside that assigned city/district (${country}).`
           : districts
           ? `- STRICT AREA BOUNDARY: All venues MUST be located inside or within easy walking distance of "${districts}" (${cities}, ${country}).`
           : `- STRICT AREA BOUNDARY: All venues MUST be located in "${cities}, ${country}".`
+      }
+      ${
+        totalDays >= 2 && !districts && !specs.some((s) => s.district)
+          ? `- MULTI-DAY REGIONAL DIVERSITY: Because this trip spans ${totalDays} days with no locked district filter, dedicate each day to a distinct quarter/side of the city rather than repeating the same tourist core. For multi-side cities, span both sides across different days (for example: in Istanbul, cover the European side on Day 1 and dedicate a day to the Anatolian / Asian side such as Kadıköy, Moda, Üsküdar, or Kuzguncuk via ferry; in New York, include Brooklyn alongside Manhattan; in London, balance Central/West with East/South Bank).`
+          : ""
       }
       ${
         accommodation
@@ -731,6 +740,10 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
                     },
                     practicalTip: { type: Type.STRING, description: "Practical visiting, booking, or ordering tip in English" },
                     transportFromPrev: { type: Type.STRING, description: "Transit from previous stop (use 'Start of day' for stop #1)" },
+                    openingHours: {
+                      type: Type.STRING,
+                      description: "Known opening hours in 24h format (e.g., '09:00-21:00', '24/7', '18:00-04:00') or 'Unknown' if uncertain",
+                    },
                     isNextDay: { type: Type.BOOLEAN, description: "true if the stop takes place past 00:00 midnight" },
                     extraPlaces: {
                       type: Type.ARRAY,
@@ -927,30 +940,36 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
     const palette = ["indigo", "emerald", "amber", "rose", "blue", "purple", "cyan", "violet"];
 
-    const normalizedDays = daySpecs
-      .filter((spec) => rawDaysMap.has(spec.dayNumber))
-      .map((spec, idx) => {
-        const day = rawDaysMap.get(spec.dayNumber);
-        const dayFallbackArea = spec.district || spec.city || districts || cities;
-        const normalizedLocations = normalizeDayLocations(
-          day.locations || [],
-          spec.startHour,
-          dayFallbackArea,
-          country
-        );
+    const normalizedDays = await Promise.all(
+      daySpecs
+        .filter((spec) => rawDaysMap.has(spec.dayNumber))
+        .map(async (spec, idx) => {
+          const day = rawDaysMap.get(spec.dayNumber);
+          const dayFallbackArea = spec.district || spec.city || districts || cities;
+          const normalizedLocations = normalizeDayLocations(
+            day.locations || [],
+            spec.startHour,
+            dayFallbackArea,
+            country
+          );
+          const verifiedLocations = await enrichLocationsWithOpeningHours(
+            normalizedLocations,
+            spec.date
+          );
 
-        return {
-          dayNumber: spec.dayNumber,
-          date: spec.date,
-          title: day.title || `${spec.city || cities} — Day ${spec.dayNumber}`,
-          color: day.color || palette[idx % palette.length],
-          city: spec.city,
-          district: spec.district,
-          startHour: spec.startHour,
-          endHour: spec.endHour,
-          locations: normalizedLocations,
-        };
-      });
+          return {
+            dayNumber: spec.dayNumber,
+            date: spec.date,
+            title: day.title || `${spec.city || cities} — Day ${spec.dayNumber}`,
+            color: day.color || palette[idx % palette.length],
+            city: spec.city,
+            district: spec.district,
+            startHour: spec.startHour,
+            endHour: spec.endHour,
+            locations: verifiedLocations,
+          };
+        })
+    );
 
     if (normalizedDays.length === 0) {
       throw lastChunkError || new Error("Failed to generate itinerary days. Please try again.");
@@ -1093,15 +1112,20 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
     const parsed = extractJsonFromText(response.text || "{}");
 
     const mode = parsed.mode === "suggestions" ? "suggestions" : "updated";
-    const updatedLocations =
+    const rawUpdatedLocations =
       mode === "updated" && Array.isArray(parsed.updatedLocations) && parsed.updatedLocations.length > 0
         ? normalizeDayLocations(parsed.updatedLocations, dayStart, districts || city, country)
         : undefined;
 
-    const suggestedSpots =
+    const rawSuggestedSpots =
       Array.isArray(parsed.suggestedSpots) && parsed.suggestedSpots.length > 0
         ? normalizeDayLocations(parsed.suggestedSpots, dayStart, districts || city, country)
         : undefined;
+
+    const [updatedLocations, suggestedSpots] = await Promise.all([
+      rawUpdatedLocations ? enrichLocationsWithOpeningHours(rawUpdatedLocations, day.date) : Promise.resolve(undefined),
+      rawSuggestedSpots ? enrichLocationsWithOpeningHours(rawSuggestedSpots, day.date) : Promise.resolve(undefined),
+    ]);
 
     const payload = {
       mode: updatedLocations ? "updated" : "suggestions",
@@ -1424,8 +1448,9 @@ app.post("/api/alternative", interactiveLimiter, async (req, res) => {
       districts || cities || "",
       country || ""
     );
+    const [enrichedAlt] = await enrichLocationsWithOpeningHours([normalizedAlt || parsedAlt]);
 
-    res.json(normalizedAlt || parsedAlt);
+    res.json(enrichedAlt || normalizedAlt || parsedAlt);
   } catch (error: any) {
     console.error("Alternative error:", error);
     res.status(500).json({ error: error.message || "Failed to generate an alternative stop." });
@@ -1518,28 +1543,32 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
 
     const parsed = extractJsonFromText(response.text || "{}");
 
-    const updatedDays = itinerary.days.map((origDay: any) => {
-      const origLocations = Array.isArray(origDay.locations) ? origDay.locations : [];
-      const expansion = parsed.days?.find((d: any) => d.dayNumber === origDay.dayNumber);
-      const existingNames = new Set(
-        origLocations.map((l: any) => String(l?.name || "").toLowerCase().trim())
-      );
-      const fresh = (Array.isArray(expansion?.newLocations) ? expansion.newLocations : [])
-        .filter((l: any) => l?.name && !existingNames.has(String(l.name).toLowerCase().trim()))
-        .map((l: any) => ({ ...l, isVisited: false, isIgnored: false }));
+    const updatedDays = await Promise.all(
+      itinerary.days.map(async (origDay: any) => {
+        const origLocations = Array.isArray(origDay.locations) ? origDay.locations : [];
+        const expansion = parsed.days?.find((d: any) => d.dayNumber === origDay.dayNumber);
+        const existingNames = new Set(
+          origLocations.map((l: any) => String(l?.name || "").toLowerCase().trim())
+        );
+        const freshRaw = (Array.isArray(expansion?.newLocations) ? expansion.newLocations : [])
+          .filter((l: any) => l?.name && !existingNames.has(String(l.name).toLowerCase().trim()))
+          .map((l: any) => ({ ...l, isVisited: false, isIgnored: false }));
 
-      const merged = normalizeDayLocations(
-        [...origLocations, ...fresh],
-        origDay.startHour || "09:00",
-        districts || cities || "",
-        country || ""
-      );
+        const freshEnriched = await enrichLocationsWithOpeningHours(freshRaw, origDay.date);
 
-      return {
-        ...origDay,
-        locations: merged,
-      };
-    });
+        const merged = normalizeDayLocations(
+          [...origLocations, ...freshEnriched],
+          origDay.startHour || "09:00",
+          origDay.district || origDay.city || districts || cities || "",
+          country || ""
+        );
+
+        return {
+          ...origDay,
+          locations: merged,
+        };
+      })
+    );
 
     res.json({
       ...itinerary,
@@ -1590,50 +1619,72 @@ app.post("/api/route-geometry", openDataLimiter, async (req, res) => {
       return res.json(cached);
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    // Primary: FOSSGIS dedicated pedestrian/car OSRM servers (router.project-osrm.org only hosts car profiles)
+    const osrmUrls =
+      safeProfile === "driving"
+        ? [
+            `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coordStr}?overview=full&geometries=geojson`,
+            `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`,
+          ]
+        : [
+            `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coordStr}?overview=full&geometries=geojson`,
+            `https://router.project-osrm.org/route/v1/foot/${coordStr}?overview=full&geometries=geojson`,
+          ];
 
-    try {
-      const osrmUrl = `https://router.project-osrm.org/route/v1/${safeProfile}/${coordStr}?overview=full&geometries=geojson`;
-      const osrmRes = await fetch(osrmUrl, {
-        signal: controller.signal,
-        headers: { "User-Agent": "TripPlannerAlpersWorks/1.0" },
-      });
-      clearTimeout(timeoutId);
-
-      if (!osrmRes.ok) {
-        return res.json({ path: null, distanceMeters: 0, durationSeconds: 0 });
+    let route: any = null;
+    for (const osrmUrl of osrmUrls) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4500);
+      try {
+        const osrmRes = await fetch(osrmUrl, {
+          signal: controller.signal,
+          headers: { "User-Agent": "TripPlannerAlpersWorks/1.0" },
+        });
+        clearTimeout(timeoutId);
+        if (!osrmRes.ok) continue;
+        const data: any = await osrmRes.json();
+        const candidate = data?.routes?.[0];
+        if (Array.isArray(candidate?.geometry?.coordinates) && candidate.geometry.coordinates.length >= 2) {
+          route = candidate;
+          break;
+        }
+      } catch {
+        clearTimeout(timeoutId);
       }
+    }
 
-      const data: any = await osrmRes.json();
-      const route = data?.routes?.[0];
-      const rawCoords = route?.geometry?.coordinates;
-
-      if (!Array.isArray(rawCoords) || rawCoords.length < 2) {
-        return res.json({ path: null, distanceMeters: 0, durationSeconds: 0 });
-      }
-
-      const pathLatLng: [number, number][] = rawCoords.map(
-        (pair: [number, number]) => [pair[1], pair[0]]
-      );
-
-      const payload = {
-        path: pathLatLng,
-        distanceMeters: Math.round(route.distance || 0),
-        durationSeconds: Math.round(route.duration || 0),
-      };
-
-      if (routeGeometryCache.size > 200) {
-        const firstKey = routeGeometryCache.keys().next().value;
-        if (firstKey) routeGeometryCache.delete(firstKey);
-      }
-      routeGeometryCache.set(cacheKey, payload);
-
-      return res.json(payload);
-    } catch {
-      clearTimeout(timeoutId);
+    if (!route) {
       return res.json({ path: null, distanceMeters: 0, durationSeconds: 0 });
     }
+
+    const pathLatLng: [number, number][] = route.geometry.coordinates.map(
+      (pair: [number, number]) => [pair[1], pair[0]]
+    );
+
+    const distanceMeters = Math.round(route.distance || 0);
+    let durationSeconds = Math.round(route.duration || 0);
+
+    // Sanity check walking speed: if a fallback server returned car-speed duration (> 2.2 m/s), compute realistic ~4.5 km/h walk duration
+    if (safeProfile === "foot" && distanceMeters > 0) {
+      const impliedSpeedMps = durationSeconds > 0 ? distanceMeters / durationSeconds : Infinity;
+      if (impliedSpeedMps > 2.2) {
+        durationSeconds = Math.round(distanceMeters / 1.25);
+      }
+    }
+
+    const payload = {
+      path: pathLatLng,
+      distanceMeters,
+      durationSeconds,
+    };
+
+    if (routeGeometryCache.size > 200) {
+      const firstKey = routeGeometryCache.keys().next().value;
+      if (firstKey) routeGeometryCache.delete(firstKey);
+    }
+    routeGeometryCache.set(cacheKey, payload);
+
+    return res.json(payload);
   } catch (error) {
     console.error("Route geometry error:", error);
     return res.json({ path: null, distanceMeters: 0, durationSeconds: 0 });

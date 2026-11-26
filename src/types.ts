@@ -45,6 +45,8 @@ export interface PlaceGuideData {
   sources: ExternalSource[];
 }
 
+export type HoursVerificationStatus = "verified" | "closed_warning" | "unverified";
+
 export interface LocationDetails {
   name: string;
   description: string;
@@ -58,6 +60,9 @@ export interface LocationDetails {
   category?: StopCategory;
   practicalTip?: string;
   transportFromPrev?: string;
+  openingHours?: string;
+  hoursStatus?: HoursVerificationStatus;
+  hoursNote?: string;
   isVisited?: boolean;
   isIgnored?: boolean;
   isNextDay?: boolean;

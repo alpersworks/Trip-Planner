@@ -150,8 +150,12 @@ export default function MapVisualizer({
   const distanceSummary = useMemo(() => {
     if (streetMetrics && streetMetrics.distanceMeters > 0) {
       const km = (streetMetrics.distanceMeters / 1000).toFixed(1);
-      const mins = Math.max(1, Math.round(streetMetrics.durationSeconds / 60));
-      return `${km} km street route · ~${mins} min walk`;
+      const totalMins = Math.max(1, Math.round(streetMetrics.durationSeconds / 60));
+      const durationLabel =
+        totalMins >= 60
+          ? `${Math.floor(totalMins / 60)}h ${totalMins % 60}m`
+          : `${totalMins} min`;
+      return `${km} km walking route · ~${durationLabel} walk`;
     }
     if (fallbackRouteKm) {
       return `~${fallbackRouteKm} km path`;

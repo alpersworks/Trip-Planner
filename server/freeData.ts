@@ -785,3 +785,342 @@ export async function searchLocationsFromPhoton(params: {
     return [];
   }
 }
+
+export type HoursStatus = "verified" | "closed_warning" | "unverified";
+
+const OSM_DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] as const;
+const OSM_DAY_INDEX: Record<string, number> = {
+  su: 0,
+  mo: 1,
+  tu: 2,
+  we: 3,
+  th: 4,
+  fr: 5,
+  sa: 6,
+};
+
+function expandOsmDaySpec(spec: string): Set<number> | null {
+  const days = new Set<number>();
+  const parts = spec.split(",").map((p) => p.trim().toLowerCase()).filter(Boolean);
+  if (parts.length === 0) return null;
+
+  for (const part of parts) {
+    if (part === "ph" || part === "sh") continue;
+    const rangeMatch = part.match(/^([a-z]{2})\s*-\s*([a-z]{2})$/);
+    if (rangeMatch) {
+      const start = OSM_DAY_INDEX[rangeMatch[1]];
+      const end = OSM_DAY_INDEX[rangeMatch[2]];
+      if (start === undefined || end === undefined) return null;
+      let cur = start;
+      for (let step = 0; step < 7; step++) {
+        days.add(cur);
+        if (cur === end) break;
+        cur = (cur + 1) % 7;
+      }
+      continue;
+    }
+    const single = OSM_DAY_INDEX[part];
+    if (single !== undefined) {
+      days.add(single);
+    } else {
+      return null;
+    }
+  }
+  return days.size > 0 ? days : null;
+}
+
+function parseTimeRangeToMinutes(rangeStr: string): [number, number] | null {
+  const m = rangeStr.trim().match(/^(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const start = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+  let end = parseInt(m[3], 10) * 60 + parseInt(m[4], 10);
+  if (end === 0) end = 24 * 60;
+  if (end <= start) {
+    // Overnight closing time (e.g. 18:00-03:00 -> 18:00-27:00)
+    end += 24 * 60;
+  }
+  return [start, end];
+}
+
+/**
+ * Evaluates whether an OSM/standard opening_hours string is open at a given suggestedTime.
+ * Returns "verified" if clearly open, "closed_warning" if clearly closed, or "unverified" if unparseable.
+ */
+export function evaluateOpeningHoursForSlot(params: {
+  openingHours?: string;
+  suggestedTime?: string;
+  isNextDay?: boolean;
+  isoDate?: string;
+}): { status: HoursStatus; note?: string } {
+  const rawHours = String(params.openingHours || "").trim();
+  if (!rawHours || /^unknown$/i.test(rawHours)) {
+    return {
+      status: "unverified",
+      note: "Opening/closing hours not verified — please check before visiting.",
+    };
+  }
+
+  const normalized = rawHours.toLowerCase();
+  if (
+    normalized === "24/7" ||
+    normalized.includes("24/7") ||
+    normalized.includes("24 hours") ||
+    normalized.includes("00:00-24:00")
+  ) {
+    return { status: "verified" };
+  }
+
+  const timeMatch = String(params.suggestedTime || "").match(/(\d{1,2}):(\d{2})/);
+  if (!timeMatch) {
+    return {
+      status: "unverified",
+      note: "Opening/closing hours not verified — please check before visiting.",
+    };
+  }
+
+  const visitH = parseInt(timeMatch[1], 10);
+  const visitM = parseInt(timeMatch[2], 10);
+  const visitMin = visitH * 60 + visitM;
+  const extendedVisitMin = params.isNextDay && visitH < 12 ? visitMin + 24 * 60 : visitMin;
+
+  let dayOfWeek: number | null = null;
+  if (params.isoDate) {
+    const d = new Date(`${params.isoDate}T12:00:00Z`);
+    if (!isNaN(d.getTime())) {
+      dayOfWeek = d.getUTCDay();
+    }
+  }
+
+  // Parse semicolon-separated rules (e.g. "Mo-Fr 09:00-21:00; Sa 10:00-22:00; Su off")
+  const rules = rawHours
+    .split(";")
+    .map((r) => r.trim())
+    .filter(Boolean);
+
+  let matchedAnyRule = false;
+  let isExplicitlyClosed = false;
+  let isOpen = false;
+
+  for (const rule of rules) {
+    const dayPrefixMatch = rule.match(
+      /^((?:(?:Mo|Tu|We|Th|Fr|Sa|Su|PH|SH)(?:\s*-\s*(?:Mo|Tu|We|Th|Fr|Sa|Su))?(?:\s*,\s*)?)+)\s+(.+)$/i
+    );
+
+    let appliesToDay = true;
+    let timePart = rule;
+
+    if (dayPrefixMatch) {
+      const allowedDays = expandOsmDaySpec(dayPrefixMatch[1]);
+      timePart = dayPrefixMatch[2].trim();
+      if (allowedDays && dayOfWeek !== null) {
+        appliesToDay = allowedDays.has(dayOfWeek);
+      }
+    }
+
+    if (!appliesToDay) continue;
+
+    if (/^(off|closed)$/i.test(timePart)) {
+      matchedAnyRule = true;
+      isExplicitlyClosed = true;
+      isOpen = false;
+      continue;
+    }
+
+    const intervals = timePart
+      .split(",")
+      .map((seg) => parseTimeRangeToMinutes(seg))
+      .filter((x): x is [number, number] => x !== null);
+
+    if (intervals.length === 0) continue;
+
+    matchedAnyRule = true;
+    isExplicitlyClosed = false;
+    for (const [startMin, endMin] of intervals) {
+      // Check against the evening's extended timeline (e.g. 02:00 as 26:00 inside 18:00-27:00)
+      if (extendedVisitMin >= startMin && extendedVisitMin < endMin) {
+        isOpen = true;
+      }
+      // Also check direct clock minute (e.g. 02:00 inside 00:00-05:00)
+      if (visitMin >= startMin && visitMin < endMin) {
+        isOpen = true;
+      }
+    }
+  }
+
+  if (!matchedAnyRule) {
+    return {
+      status: "unverified",
+      note: "Opening/closing hours could not be automatically verified — please check before visiting.",
+    };
+  }
+
+  if (isOpen && !isExplicitlyClosed) {
+    return { status: "verified" };
+  }
+
+  const dayHint = dayOfWeek !== null ? ` (${OSM_DAYS[dayOfWeek]})` : "";
+  return {
+    status: "closed_warning",
+    note: `May be closed at ${params.suggestedTime}${dayHint} — Listed hours: ${rawHours}. Consider swapping this stop.`,
+  };
+}
+
+function namesMatchPlace(stopName: string, osmName: string): boolean {
+  const a = normalizeGeoText(stopName);
+  const b = normalizeGeoText(osmName);
+  if (!a || !b) return false;
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+
+  const stopWords = new Set(["the", "of", "and", "cafe", "restaurant", "museum", "park", "hotel", "bar", "shop"]);
+  const aTokens = a.split(/\s+/).filter((t) => t.length >= 3 && !stopWords.has(t));
+  const bTokens = new Set(b.split(/\s+/).filter((t) => t.length >= 3 && !stopWords.has(t)));
+  if (aTokens.length === 0 || bTokens.size === 0) return false;
+  const overlap = aTokens.filter((t) => bTokens.has(t)).length;
+  return overlap >= 1 && overlap / aTokens.length >= 0.5;
+}
+
+/**
+ * Single batched free OpenStreetMap Overpass query to pull real opening_hours tags
+ * for itinerary stops and flag unverified or likely-closed stops automatically.
+ */
+export async function enrichLocationsWithOpeningHours<
+  T extends {
+    name: string;
+    lat?: number;
+    lng?: number;
+    suggestedTime?: string;
+    isNextDay?: boolean;
+    openingHours?: string;
+    hoursStatus?: HoursStatus;
+    hoursNote?: string;
+  }
+>(locations: T[], isoDate?: string): Promise<T[]> {
+  if (!Array.isArray(locations) || locations.length === 0) return locations;
+
+  const validPoints = locations
+    .filter(
+      (loc) =>
+        typeof loc.lat === "number" &&
+        typeof loc.lng === "number" &&
+        Number.isFinite(loc.lat) &&
+        Number.isFinite(loc.lng) &&
+        !(loc.lat === 0 && loc.lng === 0)
+    )
+    .slice(0, 30);
+
+  let osmElements: any[] = [];
+
+  if (validPoints.length > 0) {
+    const clauses = validPoints
+      .map(
+        (loc) =>
+          `nwr(around:110,${Number(loc.lat).toFixed(5)},${Number(loc.lng).toFixed(5)})["opening_hours"];`
+      )
+      .join("");
+    const overpassQuery = `[out:json][timeout:4];(${clauses});out center tags 80;`;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3800);
+
+    try {
+      const res = await fetch("https://overpass-api.de/api/interpreter", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          "User-Agent": "TripPlannerAlpersWorks/1.0",
+        },
+        body: `data=${encodeURIComponent(overpassQuery)}`,
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const data: any = await res.json();
+        if (Array.isArray(data?.elements)) {
+          osmElements = data.elements;
+        }
+      }
+    } catch {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  return locations.map((loc) => {
+    let matchedOsmHours: string | undefined;
+
+    if (
+      osmElements.length > 0 &&
+      typeof loc.lat === "number" &&
+      typeof loc.lng === "number" &&
+      !(loc.lat === 0 && loc.lng === 0)
+    ) {
+      let bestDist = Infinity;
+      for (const el of osmElements) {
+        const osmHours = el?.tags?.opening_hours;
+        const osmName = el?.tags?.name;
+        if (!osmHours || !osmName) continue;
+        if (!namesMatchPlace(loc.name, String(osmName))) continue;
+
+        const elLat = typeof el.lat === "number" ? el.lat : el?.center?.lat;
+        const elLng = typeof el.lon === "number" ? el.lon : el?.center?.lon;
+        if (typeof elLat !== "number" || typeof elLng !== "number") continue;
+
+        const dist = haversineMeters(loc.lat, loc.lng, elLat, elLng);
+        if (dist <= 150 && dist < bestDist) {
+          bestDist = dist;
+          matchedOsmHours = String(osmHours).trim();
+        }
+      }
+    }
+
+    // 1. If OpenStreetMap has verified opening_hours for this venue, evaluate it authoritatively
+    if (matchedOsmHours) {
+      const evaluated = evaluateOpeningHoursForSlot({
+        openingHours: matchedOsmHours,
+        suggestedTime: loc.suggestedTime,
+        isNextDay: loc.isNextDay,
+        isoDate,
+      });
+      return {
+        ...loc,
+        openingHours: matchedOsmHours,
+        hoursStatus: evaluated.status,
+        hoursNote: evaluated.note,
+      };
+    }
+
+    // 2. Otherwise, check if the model supplied an openingHours estimate that clearly conflicts with suggestedTime
+    const modelHours = String(loc.openingHours || "").trim();
+    if (modelHours && !/^unknown$/i.test(modelHours)) {
+      const evaluated = evaluateOpeningHoursForSlot({
+        openingHours: modelHours,
+        suggestedTime: loc.suggestedTime,
+        isNextDay: loc.isNextDay,
+        isoDate,
+      });
+      if (evaluated.status === "closed_warning") {
+        return {
+          ...loc,
+          openingHours: modelHours,
+          hoursStatus: "closed_warning" as HoursStatus,
+          hoursNote: evaluated.note,
+        };
+      }
+      // Even if model claims open, without live OSM verification mark as unverified so user knows to check!
+      return {
+        ...loc,
+        openingHours: modelHours,
+        hoursStatus: "unverified" as HoursStatus,
+        hoursNote: `Estimated hours (${modelHours}) not live-verified — please check opening/closing hours before visiting.`,
+      };
+    }
+
+    // 3. No opening hours data available at all -> clear unverified warning
+    return {
+      ...loc,
+      openingHours: undefined,
+      hoursStatus: "unverified" as HoursStatus,
+      hoursNote: "Opening/closing hours not available — please verify before visiting.",
+    };
+  });
+}

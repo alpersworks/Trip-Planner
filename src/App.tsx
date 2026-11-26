@@ -20,6 +20,7 @@ import GitHubStarModal, {
 import {
   MapPin,
   Calendar,
+  Clock,
   ChevronRight,
   CheckCircle,
   RefreshCw,
@@ -1261,6 +1262,31 @@ export default function App() {
                                       <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mt-2.5">
                                         {loc.description}
                                       </p>
+
+                                      {/* Opening Hours Verification Status */}
+                                      {loc.hoursStatus === "closed_warning" ? (
+                                        <div className="mt-2.5 p-2.5 rounded-xl bg-rose-50 border border-rose-200/90 text-[11px] text-rose-800 flex items-start gap-2 leading-relaxed">
+                                          <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                                          <span>
+                                            <span className="font-semibold">Opening Hours Warning:</span>{" "}
+                                            {loc.hoursNote ||
+                                              `May be closed at ${loc.suggestedTime}. Listed hours: ${loc.openingHours}.`}
+                                          </span>
+                                        </div>
+                                      ) : loc.hoursStatus === "verified" && loc.openingHours ? (
+                                        <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50/80 border border-emerald-200/80 text-[11px] text-emerald-800 font-medium">
+                                          <Clock className="w-3 h-3 text-emerald-600 shrink-0" />
+                                          <span>Verified hours: {loc.openingHours}</span>
+                                        </div>
+                                      ) : (
+                                        <div className="mt-2.5 p-2 rounded-xl bg-amber-50/75 border border-amber-200/80 text-[11px] text-amber-900 flex items-start gap-1.5 leading-relaxed">
+                                          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                          <span>
+                                            {loc.hoursNote ||
+                                              "Opening/closing hours not available — please verify before visiting."}
+                                          </span>
+                                        </div>
+                                      )}
 
                                       {/* Practical Tip & Anecdote */}
                                       {(loc.practicalTip || loc.anecdote) && (
