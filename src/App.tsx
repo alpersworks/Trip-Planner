@@ -1126,7 +1126,11 @@ export default function App() {
                               <div>
                                 <div className="text-xs font-mono text-slate-500 tabular-nums">
                                   Day {day.dayNumber}
-                                  {day.date ? ` · ${day.date}` : ""} · {dayStartLabel} → {dayEndLabel}
+                                  {day.date ? ` · ${day.date}` : ""}
+                                  {day.city || day.district
+                                    ? ` · ${[day.city, day.district].filter(Boolean).join(" — ")}`
+                                    : ""}{" "}
+                                  · {dayStartLabel} → {dayEndLabel}
                                 </div>
                                 <h2 className="font-display text-lg font-bold text-slate-950 mt-0.5">
                                   {day.title}

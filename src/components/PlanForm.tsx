@@ -20,6 +20,8 @@ import {
   getValidEndHourOptions,
   calculateActiveHours,
   calculateTargetLocationsForPace,
+  calculateFlightWindowSchedule,
+  FlightWindowSchedule,
   formatExtendedHour,
   isOvernightEndHour,
   parseExtendedMinutes,
@@ -125,12 +127,13 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const [calcSummary, setCalcSummary] = useState<{
-    totalHours: number;
-    availableHours: number;
-    daysDiff: number;
-  } | null>(null);
+  const [calcSummary, setCalcSummary] = useState<FlightWindowSchedule | null>(null);
   const [formValidationError, setFormValidationError] = useState<string | null>(null);
+  const [liveCities, setLiveCities] = useState<string[]>([]);
+  const [isSearchingCities, setIsSearchingCities] = useState(false);
+  const [liveDistricts, setLiveDistricts] = useState<string[]>([]);
+  const [isSearchingDistricts, setIsSearchingDistricts] = useState(false);
+  const userToggledCustomHoursRef = useRef(false);
 
   // Destination lookup helpers
   const trimmedCountry = inputs.country.trim().toLowerCase();
@@ -142,14 +145,20 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
 
   const countriesList = Object.keys(DESTINATIONS);
   const filteredCountries = countriesList.filter((c) =>
-    c.toLowerCase().includes(inputs.country.toLowerCase())
+    c.toLowerCase().includes(trimmedCountry)
   );
+  const visibleCountries = filteredCountries.slice(0, 60);
 
   const countryCities = matchedCountryKey ? DESTINATIONS[matchedCountryKey] : [];
 
   const activeCities = inputs.cities
     .split(",")
     .map((c) => c.trim())
+    .filter(Boolean);
+
+  const activeDistricts = districts
+    .split(",")
+    .map((d) => d.trim())
     .filter(Boolean);
 
   const getLastSegment = (val: string) => {
@@ -159,9 +168,15 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
   };
 
   const lastCitySegment = getLastSegment(inputs.cities);
-  const filteredCities = countryCities.filter((city) =>
+  const localFilteredCities = countryCities.filter((city) =>
     city.name.toLowerCase().includes(lastCitySegment)
   );
+  const mergedCityOptions: string[] = [
+    ...localFilteredCities.map((c) => c.name),
+    ...liveCities.filter(
+      (lc) => !localFilteredCities.some((c) => c.name.toLowerCase() === lc.toLowerCase())
+    ),
+  ].slice(0, 60);
 
   const availableDistricts: string[] = [];
   if (matchedCountryKey) {
@@ -180,9 +195,109 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
   }
 
   const lastDistrictSegment = getLastSegment(districts);
-  const filteredDistricts = availableDistricts.filter((dist) =>
+  const localFilteredDistricts = availableDistricts.filter((dist) =>
     dist.toLowerCase().includes(lastDistrictSegment)
   );
+  const mergedDistrictOptions: string[] = [
+    ...localFilteredDistricts,
+    ...liveDistricts.filter(
+      (ld) => !localFilteredDistricts.some((d) => d.toLowerCase() === ld.toLowerCase())
+    ),
+  ].slice(0, 60);
+
+  // Live OpenStreetMap/Photon autocomplete for any city or town worldwide when typing
+  useEffect(() => {
+    const query = lastCitySegment.trim();
+    const countryName = matchedCountryKey || inputs.country.trim();
+    if (!isCityOpen || !countryName || query.length < 2) {
+      setLiveCities([]);
+      setIsSearchingCities(false);
+      return;
+    }
+    const alreadyExact = countryCities.some((c) => c.name.toLowerCase() === query);
+    if (alreadyExact) {
+      setLiveCities([]);
+      setIsSearchingCities(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setIsSearchingCities(true);
+      try {
+        const qs = new URLSearchParams({
+          type: "city",
+          q: query,
+          country: countryName,
+        });
+        const res = await fetch(`/api/locations/search?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data?.results)) {
+          setLiveCities(data.results);
+        }
+      } catch {
+        // Ignore abort / network errors (offline fallback still works)
+      } finally {
+        setIsSearchingCities(false);
+      }
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isCityOpen, lastCitySegment, matchedCountryKey, inputs.country]);
+
+  // Live OpenStreetMap/Photon autocomplete for neighborhoods & districts in the chosen city
+  const primaryCityForDistrictSearch = activeCities[activeCities.length - 1] || "";
+  useEffect(() => {
+    const query = lastDistrictSegment.trim();
+    const countryName = matchedCountryKey || inputs.country.trim();
+    if (!isDistrictOpen || !primaryCityForDistrictSearch || query.length < 2) {
+      setLiveDistricts([]);
+      setIsSearchingDistricts(false);
+      return;
+    }
+    const alreadyExact = availableDistricts.some((d) => d.toLowerCase() === query);
+    if (alreadyExact) {
+      setLiveDistricts([]);
+      setIsSearchingDistricts(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setIsSearchingDistricts(true);
+      try {
+        const qs = new URLSearchParams({
+          type: "district",
+          q: query,
+          city: primaryCityForDistrictSearch,
+          country: countryName,
+        });
+        const res = await fetch(`/api/locations/search?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data?.results)) {
+          setLiveDistricts(data.results);
+        }
+      } catch {
+        // Ignore abort / network errors
+      } finally {
+        setIsSearchingDistricts(false);
+      }
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isDistrictOpen, lastDistrictSegment, primaryCityForDistrictSearch, matchedCountryKey, inputs.country]);
 
   const selectCountry = (countryName: string) => {
     setInputs((prev) => ({
@@ -191,54 +306,74 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
       cities: "",
     }));
     setDistricts("");
+    setLiveCities([]);
+    setLiveDistricts([]);
     setIsCountryOpen(false);
   };
 
   const toggleCity = (cityName: string) => {
-    const currentCities = inputs.cities
+    const rawSegments = inputs.cities
       .split(",")
       .map((c) => c.trim())
       .filter(Boolean);
 
-    const updatedCities = currentCities.includes(cityName)
-      ? currentCities.filter((c) => c !== cityName)
-      : [...currentCities, cityName];
+    const existingIdx = rawSegments.findIndex(
+      (c) => c.toLowerCase() === cityName.toLowerCase()
+    );
+
+    let updatedCities: string[];
+    if (existingIdx !== -1) {
+      updatedCities = rawSegments.filter((_, idx) => idx !== existingIdx);
+    } else {
+      // If user typed a partial filter as the last segment (e.g. "Rome, Fl"), replace that partial segment
+      const lastSeg = rawSegments[rawSegments.length - 1];
+      const lastIsPartialSearch =
+        lastSeg &&
+        cityName.toLowerCase().includes(lastSeg.toLowerCase()) &&
+        lastSeg.toLowerCase() !== cityName.toLowerCase() &&
+        !countryCities.some((c) => c.name.toLowerCase() === lastSeg.toLowerCase());
+
+      updatedCities = lastIsPartialSearch
+        ? [...rawSegments.slice(0, -1), cityName]
+        : [...rawSegments, cityName];
+    }
 
     setInputs((prev) => ({
       ...prev,
       cities: updatedCities.join(", "),
     }));
 
-    if (matchedCountryKey) {
-      const remainingCityDistricts = new Set<string>();
-      updatedCities.forEach((city) => {
-        const cityObj = DESTINATIONS[matchedCountryKey]?.find(
-          (co) => co.name.toLowerCase() === city.toLowerCase()
-        );
-        if (cityObj) {
-          cityObj.districts.forEach((d) => remainingCityDistricts.add(d.toLowerCase()));
-        }
-      });
-
-      const currentDistricts = districts
-        .split(",")
-        .map((d) => d.trim())
-        .filter(Boolean);
-      const updatedDistricts = currentDistricts.filter((d) =>
-        remainingCityDistricts.has(d.toLowerCase())
-      );
-      setDistricts(updatedDistricts.join(", "));
+    if (matchedCountryKey && updatedCities.length === 0) {
+      setDistricts("");
     }
   };
 
   const toggleDistrict = (districtName: string) => {
-    const currentDistricts = districts
+    const rawSegments = districts
       .split(",")
       .map((d) => d.trim())
       .filter(Boolean);
-    const updatedDistricts = currentDistricts.includes(districtName)
-      ? currentDistricts.filter((d) => d !== districtName)
-      : [...currentDistricts, districtName];
+
+    const existingIdx = rawSegments.findIndex(
+      (d) => d.toLowerCase() === districtName.toLowerCase()
+    );
+
+    let updatedDistricts: string[];
+    if (existingIdx !== -1) {
+      updatedDistricts = rawSegments.filter((_, idx) => idx !== existingIdx);
+    } else {
+      const lastSeg = rawSegments[rawSegments.length - 1];
+      const lastIsPartialSearch =
+        lastSeg &&
+        districtName.toLowerCase().includes(lastSeg.toLowerCase()) &&
+        lastSeg.toLowerCase() !== districtName.toLowerCase() &&
+        !availableDistricts.some((d) => d.toLowerCase() === lastSeg.toLowerCase());
+
+      updatedDistricts = lastIsPartialSearch
+        ? [...rawSegments.slice(0, -1), districtName]
+        : [...rawSegments, districtName];
+    }
+
     setDistricts(updatedDistricts.join(", "));
   };
 
@@ -273,16 +408,17 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
 
   useEffect(() => {
     if (inputs.arrivalDate && inputs.departureDate && inputs.arrivalTime && inputs.departureTime) {
-      const start = new Date(`${inputs.arrivalDate}T${inputs.arrivalTime}`);
-      const end = new Date(`${inputs.departureDate}T${inputs.departureTime}`);
+      const schedule = calculateFlightWindowSchedule({
+        arrivalDate: inputs.arrivalDate,
+        arrivalTime: inputs.arrivalTime,
+        departureDate: inputs.departureDate,
+        departureTime: inputs.departureTime,
+        globalStartHour,
+        globalEndHour,
+      });
 
-      if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && end > start) {
-        const diffMs = end.getTime() - start.getTime();
-        const totalHours = Math.round(diffMs / (1000 * 60 * 60));
-        const availableHours = Math.max(0, Math.round((totalHours - 4.5) * 10) / 10);
-        const daysDiff = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
-
-        setCalcSummary({ totalHours, availableHours, daysDiff });
+      if (schedule) {
+        setCalcSummary(schedule);
         setFormValidationError(null);
       } else {
         setCalcSummary(null);
@@ -290,7 +426,14 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
     } else {
       setCalcSummary(null);
     }
-  }, [inputs.arrivalDate, inputs.arrivalTime, inputs.departureDate, inputs.departureTime]);
+  }, [
+    inputs.arrivalDate,
+    inputs.arrivalTime,
+    inputs.departureDate,
+    inputs.departureTime,
+    globalStartHour,
+    globalEndHour,
+  ]);
 
   // Safe handler when start hour changes: ensure endHour stays strictly after startHour + 2h
   const handleGlobalStartChange = (newStart: string) => {
@@ -301,44 +444,128 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
       nextEnd = validEnds[Math.min(4, validEnds.length - 1)]?.value || "24:00";
       setGlobalEndHour(nextEnd);
     }
+    setDayHours((prev) =>
+      prev.map((item) => {
+        const itemEnd =
+          parseExtendedMinutes(item.endHour) < parseExtendedMinutes(newStart) + 120
+            ? nextEnd
+            : item.endHour;
+        return {
+          ...item,
+          startHour: newStart,
+          endHour: itemEnd,
+          targetLocationsCount: calculateTargetLocationsForPace(newStart, itemEnd, pace),
+        };
+      })
+    );
   };
 
-  // Keep dayHours synced with dayCount (clamped to backend 1..14 limit), global hours, and pace
+  const handleGlobalEndChange = (newEnd: string) => {
+    setGlobalEndHour(newEnd);
+    setDayHours((prev) =>
+      prev.map((item) => {
+        const safeEnd =
+          parseExtendedMinutes(newEnd) < parseExtendedMinutes(item.startHour) + 120
+            ? item.endHour
+            : newEnd;
+        return {
+          ...item,
+          endHour: safeEnd,
+          targetLocationsCount: calculateTargetLocationsForPace(item.startHour, safeEnd, pace),
+        };
+      })
+    );
+  };
+
+  const applyQuickHourPreset = (start: string, end: string) => {
+    setGlobalStartHour(start);
+    setGlobalEndHour(end);
+    setDayHours((prev) =>
+      prev.map((item) => ({
+        ...item,
+        startHour: start,
+        endHour: end,
+        targetLocationsCount: calculateTargetLocationsForPace(start, end, pace),
+      }))
+    );
+  };
+
+  // Auto-open per-day location & hours customization when multiple cities or districts are selected
+  const hasMultipleLocations = activeCities.length > 1 || activeDistricts.length > 1;
+  useEffect(() => {
+    if (hasMultipleLocations && !userToggledCustomHoursRef.current) {
+      setCustomizeDayHours(true);
+    }
+  }, [hasMultipleLocations]);
+
+  // Keep dayHours synced with dayCount (clamped to backend 1..14 limit), flight windows, locations, and pace
   const actualDaysCount =
     inputs.planType === "days"
       ? Math.max(1, Math.min(14, inputs.daysCount))
       : Math.max(1, Math.min(14, calcSummary?.daysDiff || 3));
+  const activeCitiesKey = activeCities.join("|");
+  const activeDistrictsKey = activeDistricts.join("|");
+
   useEffect(() => {
     setDayHours((prev) => {
-      const updated = [...prev];
-      if (updated.length < actualDaysCount) {
-        for (let i = updated.length + 1; i <= actualDaysCount; i++) {
-          updated.push({
-            dayNumber: i,
-            startHour: globalStartHour,
-            endHour: globalEndHour,
-            targetLocationsCount: calculateTargetLocationsForPace(globalStartHour, globalEndHour, pace),
-          });
+      const citiesArr = activeCitiesKey ? activeCitiesKey.split("|") : [];
+      const districtsArr = activeDistrictsKey ? activeDistrictsKey.split("|") : [];
+      const flightWindows = inputs.planType === "flights" ? calcSummary?.dayWindows || [] : [];
+
+      return Array.from({ length: actualDaysCount }).map((_, idx) => {
+        const dayNumber = idx + 1;
+        const existing = prev[idx];
+        const fw = flightWindows.find((w) => w.dayNumber === dayNumber);
+        const defaultStart = fw?.startHour || globalStartHour;
+        const defaultEnd = fw?.endHour || globalEndHour;
+
+        const startHour = customizeDayHours && existing ? existing.startHour : defaultStart;
+        const endHour = customizeDayHours && existing ? existing.endHour : defaultEnd;
+
+        // Auto-distribute multiple cities across days while preserving user's manual selection if still valid
+        let assignedCity = existing?.city;
+        if (citiesArr.length > 1) {
+          if (!assignedCity || !citiesArr.includes(assignedCity)) {
+            assignedCity = citiesArr[Math.floor((idx * citiesArr.length) / actualDaysCount)];
+          }
+        } else {
+          assignedCity = citiesArr[0] || undefined;
         }
-      } else if (updated.length > actualDaysCount) {
-        updated.splice(actualDaysCount);
-      }
 
-      if (!customizeDayHours) {
-        return updated.map((dh) => ({
-          ...dh,
-          startHour: globalStartHour,
-          endHour: globalEndHour,
-          targetLocationsCount: calculateTargetLocationsForPace(globalStartHour, globalEndHour, pace),
-        }));
-      }
+        // Preserve valid district assignment or auto-distribute when multiple districts in a single city
+        let assignedDistrict = existing?.district;
+        if (districtsArr.length > 0) {
+          if (assignedDistrict && !districtsArr.includes(assignedDistrict)) {
+            assignedDistrict = undefined;
+          }
+          if (!assignedDistrict && citiesArr.length <= 1 && districtsArr.length > 1) {
+            assignedDistrict = districtsArr[Math.floor((idx * districtsArr.length) / actualDaysCount)];
+          }
+        } else {
+          assignedDistrict = undefined;
+        }
 
-      return updated.map((dh) => ({
-        ...dh,
-        targetLocationsCount: calculateTargetLocationsForPace(dh.startHour, dh.endHour, pace),
-      }));
+        return {
+          dayNumber,
+          startHour,
+          endHour,
+          city: assignedCity,
+          district: assignedDistrict,
+          targetLocationsCount: calculateTargetLocationsForPace(startHour, endHour, pace),
+        };
+      });
     });
-  }, [actualDaysCount, globalStartHour, globalEndHour, customizeDayHours, pace]);
+  }, [
+    actualDaysCount,
+    globalStartHour,
+    globalEndHour,
+    customizeDayHours,
+    pace,
+    activeCitiesKey,
+    activeDistrictsKey,
+    inputs.planType,
+    calcSummary,
+  ]);
 
   const handleStyleClick = (styleId: string) => {
     setSelectedStyles((prev) => {
@@ -461,25 +688,36 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                   transition={{ duration: 0.14 }}
                   className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto z-30 divide-y divide-slate-100"
                 >
-                  {filteredCountries.length > 0 ? (
-                    filteredCountries.map((cName) => {
-                      const isSelected = inputs.country.trim().toLowerCase() === cName.toLowerCase();
-                      return (
-                        <button
-                          key={cName}
-                          type="button"
-                          onClick={() => selectCountry(cName)}
-                          className="w-full px-4 py-2.5 text-left text-xs font-medium hover:bg-slate-50 flex items-center justify-between text-slate-700"
-                        >
-                          <span>{cName}</span>
-                          {isSelected && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
-                        </button>
-                      );
-                    })
+                  {visibleCountries.length > 0 ? (
+                    <>
+                      {filteredCountries.length > 60 && (
+                        <div className="px-4 py-1.5 text-[11px] text-slate-400 bg-slate-50">
+                          Showing 60 of {filteredCountries.length} countries — type to filter
+                        </div>
+                      )}
+                      {visibleCountries.map((cName) => {
+                        const isSelected = inputs.country.trim().toLowerCase() === cName.toLowerCase();
+                        return (
+                          <button
+                            key={cName}
+                            type="button"
+                            onClick={() => selectCountry(cName)}
+                            className="w-full px-4 py-2.5 text-left text-xs font-medium hover:bg-slate-50 flex items-center justify-between text-slate-700"
+                          >
+                            <span>{cName}</span>
+                            {isSelected && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </>
                   ) : (
-                    <div className="px-4 py-3 text-xs text-slate-500">
+                    <button
+                      type="button"
+                      onClick={() => setIsCountryOpen(false)}
+                      className="w-full px-4 py-3 text-left text-xs text-slate-600 hover:bg-slate-50"
+                    >
                       Use &ldquo;{inputs.country}&rdquo; as a custom destination
-                    </div>
+                    </button>
                   )}
                 </motion.div>
               )}
@@ -528,28 +766,33 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                   transition={{ duration: 0.14 }}
                   className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto z-30"
                 >
-                  {!matchedCountryKey ? (
+                  {!matchedCountryKey && !inputs.country.trim() ? (
                     <div className="px-4 py-3 text-xs text-slate-500">
                       Select a country first, or type any city name directly.
                     </div>
-                  ) : filteredCities.length > 0 ? (
+                  ) : mergedCityOptions.length > 0 || isSearchingCities ? (
                     <div className="p-1.5 space-y-0.5">
-                      <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
-                        Cities in {matchedCountryKey} (multi-select)
+                      <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400 flex items-center justify-between gap-2">
+                        <span>
+                          Cities in {matchedCountryKey || inputs.country.trim()} (multi-select)
+                        </span>
+                        {isSearchingCities && (
+                          <span className="text-[10px] text-slate-400">Searching worldwide...</span>
+                        )}
                       </div>
-                      {filteredCities.map((city) => {
+                      {mergedCityOptions.map((cityName) => {
                         const isSelected = activeCities.some(
-                          (ac) => ac.toLowerCase() === city.name.toLowerCase()
+                          (ac) => ac.toLowerCase() === cityName.toLowerCase()
                         );
                         return (
                           <button
-                            key={city.name}
+                            key={cityName}
                             type="button"
-                            onClick={() => toggleCity(city.name)}
+                            onClick={() => toggleCity(cityName)}
                             className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium hover:bg-slate-50 flex items-center gap-2 text-slate-700"
                           >
                             <span
-                              className={`w-4 h-4 rounded border flex items-center justify-center ${
+                              className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                                 isSelected
                                   ? "border-slate-950 bg-slate-950 text-white"
                                   : "border-slate-300 bg-white"
@@ -557,15 +800,19 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                             >
                               {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                             </span>
-                            <span>{city.name}</span>
+                            <span>{cityName}</span>
                           </button>
                         );
                       })}
                     </div>
                   ) : (
-                    <div className="px-4 py-3 text-xs text-slate-500">
-                      Use &ldquo;{lastCitySegment}&rdquo; as a custom city
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsCityOpen(false)}
+                      className="w-full px-4 py-3 text-left text-xs text-slate-600 hover:bg-slate-50"
+                    >
+                      Use &ldquo;{lastCitySegment || inputs.cities}&rdquo; as a custom city
+                    </button>
                   )}
                 </motion.div>
               )}
@@ -610,7 +857,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
             </div>
 
             <AnimatePresence>
-              {isDistrictOpen && availableDistricts.length > 0 && (
+              {isDistrictOpen && (mergedDistrictOptions.length > 0 || isSearchingDistricts) && (
                 <motion.div
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -618,11 +865,15 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                   transition={{ duration: 0.14 }}
                   className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto z-30 p-1.5 space-y-0.5"
                 >
-                  {filteredDistricts.map((distName) => {
-                    const isSelected = districts
-                      .split(",")
-                      .map((d) => d.trim().toLowerCase())
-                      .includes(distName.toLowerCase());
+                  {isSearchingDistricts && (
+                    <div className="px-2.5 py-1 text-[11px] text-slate-400">
+                      Searching neighborhoods...
+                    </div>
+                  )}
+                  {mergedDistrictOptions.map((distName) => {
+                    const isSelected = activeDistricts.some(
+                      (d) => d.toLowerCase() === distName.toLowerCase()
+                    );
                     return (
                       <button
                         key={distName}
@@ -631,7 +882,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                         className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium hover:bg-slate-50 flex items-center gap-2 text-slate-700"
                       >
                         <span
-                          className={`w-4 h-4 rounded border flex items-center justify-center ${
+                          className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                             isSelected
                               ? "border-slate-950 bg-slate-950 text-white"
                               : "border-slate-300 bg-white"
@@ -888,10 +1139,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
               <button
                 key={preset.label}
                 type="button"
-                onClick={() => {
-                  setGlobalStartHour(preset.start);
-                  setGlobalEndHour(preset.end);
-                }}
+                onClick={() => applyQuickHourPreset(preset.start, preset.end)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
                   isMatch
                     ? "bg-slate-950 border-slate-950 text-white"
@@ -926,7 +1174,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
             </label>
             <select
               value={globalEndHour}
-              onChange={(e) => setGlobalEndHour(e.target.value)}
+              onChange={(e) => handleGlobalEndChange(e.target.value)}
               className="w-full px-3 h-11 border border-slate-200 rounded-xl text-sm bg-slate-50/90 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-950 text-slate-950 font-mono"
             >
               {validGlobalEndOptions.map((opt) => (
@@ -939,43 +1187,141 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
         </div>
 
         {isGlobalOvernight && (
-          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed">
-            <span className="font-semibold text-slate-950">Late-night continuation active:</span>{" "}
-            Each day flows continuously from {globalStartHour} through{" "}
-            {formatExtendedHour(globalEndHour)} ({globalActiveHours}h). Hours past midnight remain
-            part of the same evening with venues genuinely open late.
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 leading-relaxed space-y-1">
+            <div>
+              <span className="font-semibold text-slate-950">Late-night continuation active:</span>{" "}
+              Each day flows continuously from {globalStartHour} through{" "}
+              {formatExtendedHour(globalEndHour)} ({globalActiveHours}h). Hours past midnight remain
+              part of the same evening with venues genuinely open late.
+            </div>
+            {inputs.planType === "flights" && calcSummary?.absorbedNextMorning && (
+              <div className="text-emerald-700 font-medium">
+                Your overnight schedule already covers through {formatExtendedHour(globalEndHour)} into
+                your departure window — planned as {calcSummary.daysDiff}{" "}
+                {calcSummary.daysDiff === 1 ? "continuous day" : "days"} without adding an extra empty
+                day.
+              </div>
+            )}
           </div>
         )}
 
-        <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="inline-flex items-center gap-2 cursor-pointer select-none">
             <input
               type="checkbox"
               className="rounded border-slate-300 text-slate-950 focus:ring-slate-950 w-4 h-4"
               checked={customizeDayHours}
-              onChange={(e) => setCustomizeDayHours(e.target.checked)}
+              onChange={(e) => {
+                userToggledCustomHoursRef.current = true;
+                setCustomizeDayHours(e.target.checked);
+              }}
             />
             <span className="text-xs font-medium text-slate-700">
-              Customize start &amp; end hours individually for each day
+              {hasMultipleLocations
+                ? "Assign city/district & customize hours individually for each day"
+                : "Customize start & end hours individually for each day"}
             </span>
           </label>
+          {hasMultipleLocations && (
+            <span className="text-[11px] font-medium text-emerald-700">
+              Multi-location trip detected ({activeCities.length > 1 ? `${activeCities.length} cities` : `${activeDistricts.length} areas`})
+            </span>
+          )}
         </div>
 
         {customizeDayHours && (
-          <div className="space-y-2.5 pt-2 max-h-72 overflow-y-auto pr-1">
+          <div className="space-y-2.5 pt-2 max-h-96 overflow-y-auto pr-1">
             {dayHours.map((dh, index) => {
               const validEnds = getValidEndHourOptions(dh.startHour);
               const hrs = calculateActiveHours(dh.startHour, dh.endHour);
+
+              // District options relevant to this day's assigned city
+              const cityObjForDay =
+                matchedCountryKey && dh.city
+                  ? DESTINATIONS[matchedCountryKey]?.find(
+                      (c) => c.name.toLowerCase() === dh.city?.toLowerCase()
+                    )
+                  : undefined;
+              const dayDistrictChoices = Array.from(
+                new Set([
+                  ...activeDistricts.filter(
+                    (d) =>
+                      !cityObjForDay ||
+                      cityObjForDay.districts.length === 0 ||
+                      cityObjForDay.districts.some((cd) => cd.toLowerCase() === d.toLowerCase())
+                  ),
+                  ...(cityObjForDay?.districts || []),
+                ])
+              );
+              const showCityPicker = activeCities.length > 1;
+              const showDistrictPicker = dayDistrictChoices.length > 0;
+
               return (
                 <div
                   key={dh.dayNumber}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl gap-2.5"
+                  className="flex flex-col gap-2.5 p-3.5 bg-slate-50 border border-slate-200 rounded-xl"
                 >
-                  <span className="text-xs font-bold text-slate-950 min-w-[60px]">
-                    Day {dh.dayNumber}
-                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-slate-950 min-w-[54px]">
+                        Day {dh.dayNumber}
+                      </span>
+
+                      {showCityPicker && (
+                        <select
+                          aria-label={`City for Day ${dh.dayNumber}`}
+                          value={dh.city || ""}
+                          onChange={(e) => {
+                            const val = e.target.value || undefined;
+                            setDayHours((prev) =>
+                              prev.map((item, i) =>
+                                i === index ? { ...item, city: val, district: undefined } : item
+                              )
+                            );
+                          }}
+                          className="px-2.5 h-8 border border-slate-200 rounded-lg text-xs font-semibold bg-white text-slate-900"
+                        >
+                          <option value="">All selected cities</option>
+                          {activeCities.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {showDistrictPicker && dayDistrictChoices.length > 0 && (
+                        <select
+                          aria-label={`District for Day ${dh.dayNumber}`}
+                          value={dh.district || ""}
+                          onChange={(e) => {
+                            const val = e.target.value || undefined;
+                            setDayHours((prev) =>
+                              prev.map((item, i) =>
+                                i === index ? { ...item, district: val } : item
+                              )
+                            );
+                          }}
+                          className="px-2.5 h-8 border border-slate-200 rounded-lg text-xs bg-white text-slate-700"
+                        >
+                          <option value="">Any area / All selected</option>
+                          {dayDistrictChoices.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                      {hrs}h · ~{dh.targetLocationsCount} stops
+                    </span>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-2">
                     <select
+                      aria-label={`Start hour for Day ${dh.dayNumber}`}
                       value={dh.startHour}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -1006,6 +1352,7 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                     </select>
                     <span className="text-slate-400 text-xs">→</span>
                     <select
+                      aria-label={`End hour for Day ${dh.dayNumber}`}
                       value={dh.endHour}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -1034,9 +1381,6 @@ export default function PlanForm({ onSubmit, isLoading }: PlanFormProps) {
                       ))}
                     </select>
                   </div>
-                  <span className="text-xs font-mono text-slate-500 tabular-nums">
-                    {hrs}h · ~{dh.targetLocationsCount} stops
-                  </span>
                 </div>
               );
             })}

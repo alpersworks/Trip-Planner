@@ -68,6 +68,8 @@ export interface DayPlan {
   date?: string;
   title: string;
   color: string;
+  city?: string;
+  district?: string;
   startHour?: string;
   endHour?: string;
   locations: LocationDetails[];
@@ -95,8 +97,10 @@ export interface NearbyPlace {
 export interface DayHourConfig {
   dayNumber: number;
   startHour: string; // "06:00" .. "20:00"
-  endHour: string;   // "16:00" .. "29:00" (24:00 = 00:00, 27:00 = 03:00 ertesi gece)
+  endHour: string;   // "16:00" .. "29:00" (24:00 = 00:00, 29:00 = 05:00 next night)
   targetLocationsCount: number;
+  city?: string;
+  district?: string;
 }
 
 export interface PlanInputs {

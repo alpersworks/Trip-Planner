@@ -674,3 +674,114 @@ export async function fetchFreePlaceGuide(params: {
     sources,
   };
 }
+
+function normalizeGeoText(val: string): string {
+  return val
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .replace(/İ/g, "i")
+    .toLowerCase()
+    .trim();
+}
+
+export async function searchLocationsFromPhoton(params: {
+  query: string;
+  type: "city" | "district";
+  country?: string;
+  city?: string;
+}): Promise<string[]> {
+  const { query, type, country = "", city = "" } = params;
+  const cleanQ = query.trim();
+  if (cleanQ.length < 2) return [];
+
+  const searchText =
+    type === "district"
+      ? [cleanQ, city, country].filter(Boolean).join(", ")
+      : [cleanQ, country].filter(Boolean).join(", ");
+
+  const qs = new URLSearchParams({
+    q: searchText,
+    limit: "10",
+    lang: "en",
+  });
+
+  const tags =
+    type === "district"
+      ? [
+          "place:suburb",
+          "place:neighbourhood",
+          "place:quarter",
+          "place:district",
+          "place:borough",
+          "place:locality",
+          "boundary:administrative",
+        ]
+      : ["place:city", "place:town", "place:village", "place:municipality", "place:island"];
+  for (const tag of tags) {
+    qs.append("osm_tag", tag);
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3500);
+
+  try {
+    const res = await fetch(`https://photon.komoot.io/api/?${qs.toString()}`, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "TripPlannerAlpersWorks/1.0",
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) return [];
+
+    const data: any = await res.json();
+    const features: any[] = Array.isArray(data?.features) ? data.features : [];
+    const targetCountry = normalizeGeoText(country);
+    const targetCity = normalizeGeoText(city);
+
+    const seen = new Set<string>();
+    const results: string[] = [];
+
+    for (const f of features) {
+      const props = f?.properties || {};
+      const name = String(props.name || "").trim();
+      if (!name) continue;
+
+      const fCountry = normalizeGeoText(String(props.country || ""));
+      if (targetCountry && fCountry) {
+        const countryMatches =
+          fCountry === targetCountry ||
+          fCountry.includes(targetCountry) ||
+          targetCountry.includes(fCountry) ||
+          (targetCountry === "turkey" && fCountry.includes("turkiye")) ||
+          (targetCountry === "czechia" && fCountry.includes("czech")) ||
+          (targetCountry === "united states" && (fCountry.includes("united states") || fCountry === "usa")) ||
+          (targetCountry === "united kingdom" && (fCountry.includes("united kingdom") || fCountry === "uk"));
+        if (!countryMatches) continue;
+      }
+
+      if (type === "district" && targetCity) {
+        const areaContext = normalizeGeoText(
+          [props.city, props.county, props.state, props.district].filter(Boolean).join(" ")
+        );
+        if (areaContext && !areaContext.includes(targetCity)) {
+          continue;
+        }
+        if (normalizeGeoText(name) === targetCity) continue;
+      }
+
+      const norm = normalizeGeoText(name);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      results.push(name);
+      if (results.length >= 8) break;
+    }
+
+    return results;
+  } catch {
+    clearTimeout(timeoutId);
+    return [];
+  }
+}

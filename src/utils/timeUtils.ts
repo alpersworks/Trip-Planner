@@ -14,6 +14,11 @@ export const START_HOUR_OPTIONS: TimeOption[] = [
 ].map((t) => ({ value: t, label: t, isNextDay: false }));
 
 export const END_HOUR_OPTIONS: TimeOption[] = [
+  { value: "11:00", label: "11:00", isNextDay: false },
+  { value: "12:00", label: "12:00", isNextDay: false },
+  { value: "13:00", label: "13:00", isNextDay: false },
+  { value: "14:00", label: "14:00", isNextDay: false },
+  { value: "14:30", label: "14:30", isNextDay: false },
   { value: "15:00", label: "15:00", isNextDay: false },
   { value: "16:00", label: "16:00", isNextDay: false },
   { value: "17:00", label: "17:00", isNextDay: false },
@@ -174,6 +179,165 @@ export function calculateTargetLocationsForPace(
   const meta = PACE_OPTIONS.find((p) => p.id === pace) || PACE_OPTIONS[1];
   const raw = Math.round(activeHours * meta.stopsPerHour);
   return Math.max(meta.minStops, Math.min(meta.maxStops, raw));
+}
+
+function parseWallClockMinutes(isoDate: string, timeStr: string): number | null {
+  const dateMatch = String(isoDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const timeMatch = String(timeStr || "").match(/^(\d{1,2}):(\d{2})/);
+  if (!dateMatch || !timeMatch) return null;
+  const y = parseInt(dateMatch[1], 10);
+  const m = parseInt(dateMatch[2], 10);
+  const d = parseInt(dateMatch[3], 10);
+  const hh = parseInt(timeMatch[1], 10);
+  const mm = parseInt(timeMatch[2], 10);
+  const ms = Date.UTC(y, m - 1, d, hh, mm);
+  if (!Number.isFinite(ms)) return null;
+  return Math.floor(ms / 60000);
+}
+
+function snapToClosestOption(minutes: number, options: TimeOption[], preferFloor: boolean): string {
+  if (options.length === 0) return "23:00";
+  let best = options[0];
+  let bestDiff = Infinity;
+  for (const opt of options) {
+    const optMin = parseExtendedMinutes(opt.value);
+    if (preferFloor && optMin > minutes) continue;
+    const diff = Math.abs(optMin - minutes);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = opt;
+    }
+  }
+  return best.value;
+}
+
+export interface FlightWindowSchedule {
+  totalHours: number;
+  availableHours: number;
+  daysDiff: number;
+  absorbedNextMorning: boolean;
+  dayWindows: {
+    dayNumber: number;
+    startHour: string;
+    endHour: string;
+  }[];
+}
+
+/**
+ * Calculates how many distinct explorable days fit inside a flight window,
+ * accounting for late-night continuations (e.g., 09:00 -> 05:00 Next Night)
+ * and airport departure buffers so overnight stays don't spawn a phantom Day 2.
+ */
+export function calculateFlightWindowSchedule(params: {
+  arrivalDate: string;
+  arrivalTime: string;
+  departureDate: string;
+  departureTime: string;
+  globalStartHour?: string;
+  globalEndHour?: string;
+}): FlightWindowSchedule | null {
+  const {
+    arrivalDate,
+    arrivalTime,
+    departureDate,
+    departureTime,
+    globalStartHour = "09:00",
+    globalEndHour = "23:00",
+  } = params;
+
+  const arrivalMin = parseWallClockMinutes(arrivalDate, arrivalTime);
+  const departureMin = parseWallClockMinutes(departureDate, departureTime);
+  const day0MidnightMin = parseWallClockMinutes(arrivalDate, "00:00");
+  if (arrivalMin === null || departureMin === null || day0MidnightMin === null) return null;
+
+  const diffMin = departureMin - arrivalMin;
+  if (diffMin <= 0) return null;
+
+  const totalHours = Math.round(diffMin / 60);
+  const availableHours = Math.max(0, Math.round(((diffMin - 270) / 60) * 10) / 10);
+
+  const startMinOfDay = parseExtendedMinutes(globalStartHour);
+  let endMinOfDay = parseExtendedMinutes(globalEndHour);
+  if (endMinOfDay <= startMinOfDay) {
+    endMinOfDay += 1440;
+  }
+
+  // Airport departure cutoff (3.5h before flight for normal trips; smaller buffer for very short trips)
+  const departureBufferMin = diffMin > 8 * 60 ? 210 : diffMin > 4 * 60 ? 90 : 0;
+  const usableEndMin = departureMin - departureBufferMin;
+
+  const dayWindows: { dayNumber: number; startHour: string; endHour: string }[] = [];
+  let prevDayEndMin = arrivalMin;
+
+  for (let k = 0; k < 14; k++) {
+    const dayBaseMin = day0MidnightMin + k * 1440;
+    const plannedStart = dayBaseMin + startMinOfDay;
+    const plannedEnd = dayBaseMin + endMinOfDay;
+
+    if (k === 0) {
+      // Day 1 always exists; only cap Day 1 end if the planned end goes past actual departure time
+      const day1ActualEndMin = Math.min(plannedEnd, departureMin);
+      const day1EndOffset = Math.max(startMinOfDay + 120, day1ActualEndMin - dayBaseMin);
+      const validDay1Ends = getValidEndHourOptions(globalStartHour);
+      const day1EndHour =
+        plannedEnd > departureMin
+          ? snapToClosestOption(day1EndOffset, validDay1Ends, true)
+          : globalEndHour;
+
+      dayWindows.push({
+        dayNumber: 1,
+        startHour: globalStartHour,
+        endHour: day1EndHour,
+      });
+      prevDayEndMin = Math.min(dayBaseMin + parseExtendedMinutes(day1EndHour), departureMin);
+      continue;
+    }
+
+    // If the previous day ran past midnight into this calendar day, allow realistic rest (6h) before starting a brand-new day
+    const restStartMin = prevDayEndMin > dayBaseMin ? prevDayEndMin + 360 : plannedStart;
+    const effectiveStart = Math.max(plannedStart, restStartMin);
+    const effectiveEnd = Math.min(plannedEnd, usableEndMin);
+
+    // Require at least 2 hours of usable sightseeing time before departure cutoff to justify adding another day
+    if (effectiveEnd - effectiveStart < 120) {
+      break;
+    }
+
+    const startOffset = effectiveStart - dayBaseMin;
+    const dayStartHour =
+      effectiveStart > plannedStart
+        ? snapToClosestOption(startOffset, START_HOUR_OPTIONS, false)
+        : globalStartHour;
+
+    const validEnds = getValidEndHourOptions(dayStartHour);
+    const endOffset = Math.max(
+      parseExtendedMinutes(dayStartHour) + 120,
+      effectiveEnd - dayBaseMin
+    );
+    const dayEndHour =
+      plannedEnd > usableEndMin
+        ? snapToClosestOption(endOffset, validEnds, true)
+        : globalEndHour;
+
+    dayWindows.push({
+      dayNumber: k + 1,
+      startHour: dayStartHour,
+      endHour: dayEndHour,
+    });
+    prevDayEndMin = dayBaseMin + parseExtendedMinutes(dayEndHour);
+  }
+
+  const naiveDays = Math.max(1, Math.min(14, Math.ceil(diffMin / 1440)));
+  const absorbedNextMorning =
+    endMinOfDay >= 24 * 60 && dayWindows.length < naiveDays;
+
+  return {
+    totalHours,
+    availableHours,
+    daysDiff: dayWindows.length,
+    absorbedNextMorning,
+    dayWindows,
+  };
 }
 
 export function isValidCoord(lat?: number, lng?: number): boolean {

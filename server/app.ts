@@ -1,7 +1,11 @@
 import express from "express";
 import dotenv from "dotenv";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
-import { fetchFreeNearbyFromOSM, fetchFreePlaceGuide } from "./freeData.js";
+import {
+  fetchFreeNearbyFromOSM,
+  fetchFreePlaceGuide,
+  searchLocationsFromPhoton,
+} from "./freeData.js";
 import { TtlCache, createRateLimiter } from "./cacheAndLimits.js";
 
 dotenv.config();
@@ -45,6 +49,34 @@ const nearbyCache = new TtlCache<any>(250, 6 * 60 * 60 * 1000); // 6 hours
 const researchCache = new TtlCache<any>(150, 6 * 60 * 60 * 1000); // 6 hours
 const itineraryCache = new TtlCache<any>(60, 2 * 60 * 60 * 1000); // 2 hours
 const modifyDayCache = new TtlCache<any>(150, 30 * 60 * 1000); // 30 minutes
+const locationSearchCache = new TtlCache<string[]>(500, 24 * 60 * 60 * 1000); // 24 hours
+
+// Free live location autocomplete (cities & districts worldwide via Komoot Photon / OpenStreetMap)
+app.get("/api/locations/search", openDataLimiter, async (req, res) => {
+  try {
+    const q = sanitizeText(req.query?.q, 80);
+    const type = req.query?.type === "district" ? "district" : "city";
+    const country = sanitizeText(req.query?.country, 80);
+    const city = sanitizeText(req.query?.city, 80);
+
+    if (q.length < 2) {
+      return res.json({ results: [] });
+    }
+
+    const cacheKey = `${type}|${country}|${city}|${q}`.toLowerCase();
+    const cached = locationSearchCache.get(cacheKey);
+    if (cached) {
+      return res.json({ results: cached });
+    }
+
+    const results = await searchLocationsFromPhoton({ query: q, type, country, city });
+    locationSearchCache.set(cacheKey, results);
+    return res.json({ results });
+  } catch (err) {
+    console.warn("Location search error:", err);
+    return res.json({ results: [] });
+  }
+});
 
 function sanitizeText(value: unknown, maxLen: number): string {
   if (typeof value !== "string") return "";
@@ -343,6 +375,107 @@ function addDaysToIsoDate(isoDate: string, offset: number): string | undefined {
   return d.toISOString().split("T")[0];
 }
 
+function parseWallClockMinutes(isoDate: string, timeStr: string): number | null {
+  const dateMatch = String(isoDate || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const timeMatch = String(timeStr || "").match(/^(\d{1,2}):(\d{2})/);
+  if (!dateMatch || !timeMatch) return null;
+  const ms = Date.UTC(
+    parseInt(dateMatch[1], 10),
+    parseInt(dateMatch[2], 10) - 1,
+    parseInt(dateMatch[3], 10),
+    parseInt(timeMatch[1], 10),
+    parseInt(timeMatch[2], 10)
+  );
+  if (!Number.isFinite(ms)) return null;
+  return Math.floor(ms / 60000);
+}
+
+function formatMinutesAsExtendedHour(mins: number): string {
+  const rounded = Math.max(6 * 60, Math.min(29 * 60, Math.round(mins / 30) * 30));
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  return `${h < 10 ? "0" : ""}${h}:${m < 10 ? "0" : ""}${m}`;
+}
+
+function calculateServerFlightSchedule(params: {
+  arrivalDate: string;
+  arrivalTime: string;
+  departureDate: string;
+  departureTime: string;
+  globalStartHour: string;
+  globalEndHour: string;
+}): {
+  totalHours: number;
+  availableHours: number;
+  dayWindows: { dayNumber: number; startHour: string; endHour: string }[];
+} | null {
+  const { arrivalDate, arrivalTime, departureDate, departureTime, globalStartHour, globalEndHour } = params;
+  const arrivalMin = parseWallClockMinutes(arrivalDate, arrivalTime);
+  const departureMin = parseWallClockMinutes(departureDate, departureTime);
+  const day0MidnightMin = parseWallClockMinutes(arrivalDate, "00:00");
+  if (arrivalMin === null || departureMin === null || day0MidnightMin === null) return null;
+
+  const diffMin = departureMin - arrivalMin;
+  if (diffMin <= 0) return null;
+
+  const totalHours = Math.round(diffMin / 60);
+  const availableHours = Math.max(2, Math.round(((diffMin - 270) / 60) * 10) / 10);
+
+  const startMinOfDay = parseExtendedMinutes(globalStartHour || "09:00");
+  let endMinOfDay = parseExtendedMinutes(globalEndHour || "23:00");
+  if (endMinOfDay <= startMinOfDay) {
+    endMinOfDay += 1440;
+  }
+
+  const departureBufferMin = diffMin > 8 * 60 ? 210 : diffMin > 4 * 60 ? 90 : 0;
+  const usableEndMin = departureMin - departureBufferMin;
+
+  const dayWindows: { dayNumber: number; startHour: string; endHour: string }[] = [];
+  let prevDayEndMin = arrivalMin;
+
+  for (let k = 0; k < 14; k++) {
+    const dayBaseMin = day0MidnightMin + k * 1440;
+    const plannedStart = dayBaseMin + startMinOfDay;
+    const plannedEnd = dayBaseMin + endMinOfDay;
+
+    if (k === 0) {
+      const day1ActualEndMin = Math.min(plannedEnd, departureMin);
+      const day1EndHour =
+        plannedEnd > departureMin
+          ? formatMinutesAsExtendedHour(Math.max(startMinOfDay + 120, day1ActualEndMin - dayBaseMin))
+          : globalEndHour;
+      dayWindows.push({ dayNumber: 1, startHour: globalStartHour, endHour: day1EndHour });
+      prevDayEndMin = Math.min(dayBaseMin + parseExtendedMinutes(day1EndHour), departureMin);
+      continue;
+    }
+
+    const restStartMin = prevDayEndMin > dayBaseMin ? prevDayEndMin + 360 : plannedStart;
+    const effectiveStart = Math.max(plannedStart, restStartMin);
+    const effectiveEnd = Math.min(plannedEnd, usableEndMin);
+
+    if (effectiveEnd - effectiveStart < 120) {
+      break;
+    }
+
+    const dayStartHour =
+      effectiveStart > plannedStart
+        ? formatMinutesAsExtendedHour(Math.min(20 * 60, effectiveStart - dayBaseMin))
+        : globalStartHour;
+
+    const dayEndHour =
+      plannedEnd > usableEndMin
+        ? formatMinutesAsExtendedHour(
+            Math.max(parseExtendedMinutes(dayStartHour) + 120, effectiveEnd - dayBaseMin)
+          )
+        : globalEndHour;
+
+    dayWindows.push({ dayNumber: k + 1, startHour: dayStartHour, endHour: dayEndHour });
+    prevDayEndMin = dayBaseMin + parseExtendedMinutes(dayEndHour);
+  }
+
+  return { totalHours, availableHours, dayWindows };
+}
+
 // 1. Generate Itinerary Endpoint
 app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
   try {
@@ -400,16 +533,23 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     let totalDays = Math.max(1, Math.min(14, Math.round(Number(daysCount) || 3)));
     let computedTotalHours = totalDays * 24;
     let computedAvailableHours = totalDays * 10;
+    let flightDayWindows: { dayNumber: number; startHour: string; endHour: string }[] = [];
 
     if (arrivalDate && departureDate && arrivalTime && departureTime) {
-      const start = new Date(`${arrivalDate}T${arrivalTime}`);
-      const end = new Date(`${departureDate}T${departureTime}`);
-      if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && end > start) {
-        const diffMs = end.getTime() - start.getTime();
-        computedTotalHours = Math.round(diffMs / (1000 * 60 * 60));
-        computedAvailableHours = Math.max(2, Math.round((computedTotalHours - 4.5) * 10) / 10);
+      const flightSchedule = calculateServerFlightSchedule({
+        arrivalDate,
+        arrivalTime,
+        departureDate,
+        departureTime,
+        globalStartHour,
+        globalEndHour,
+      });
+      if (flightSchedule) {
+        computedTotalHours = flightSchedule.totalHours;
+        computedAvailableHours = flightSchedule.availableHours;
         if (planType === "flights") {
-          totalDays = Math.max(1, Math.min(14, Math.ceil(diffMs / (1000 * 60 * 60 * 24))));
+          totalDays = Math.max(1, Math.min(14, flightSchedule.dayWindows.length));
+          flightDayWindows = flightSchedule.dayWindows;
         }
       }
     }
@@ -421,13 +561,17 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
         ? Math.min(paceRules.maxStops, 8)
         : paceRules.maxStops;
 
+    const dayHoursArray = Array.isArray(dayHours) ? dayHours : [];
     const daySpecs = Array.from({ length: totalDays }).map((_, i) => {
       const dayNumber = i + 1;
       const custom = customizeDayHours
-        ? dayHours.find((h: any) => h.dayNumber === dayNumber)
+        ? dayHoursArray.find((h: any) => h?.dayNumber === dayNumber)
         : null;
-      const startHour = custom?.startHour || globalStartHour || "09:00";
-      const endHour = custom?.endHour || globalEndHour || "23:00";
+      const flightWindow = flightDayWindows.find((w) => w.dayNumber === dayNumber);
+      const startHour = custom?.startHour || flightWindow?.startHour || globalStartHour || "09:00";
+      const endHour = custom?.endHour || flightWindow?.endHour || globalEndHour || "23:00";
+      const dayCity = sanitizeText(custom?.city, 80);
+      const dayDistrict = sanitizeText(custom?.district, 120);
       const activeHours = calculateActiveHours(startHour, endHour);
       const isOvernight = parseExtendedMinutes(endHour) >= 24 * 60;
       const rawTarget = Math.round(activeHours * paceRules.stopsPerHour);
@@ -440,6 +584,8 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       return {
         dayNumber,
         date: dateStr,
+        city: dayCity || undefined,
+        district: dayDistrict || undefined,
         startHour,
         endHour,
         endHourLabel: formatExtendedHourLabel(endHour),
@@ -451,14 +597,17 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
     const formatDaySpecsText = (specs: typeof daySpecs) =>
       specs
-        .map(
-          (d) =>
-            `- Day ${d.dayNumber}${d.date ? ` (${d.date})` : ""}: Start ${d.startHour} → End ${d.endHourLabel} (${d.activeHours} active hours, target ~${d.targetStops} stops${
-              d.isOvernight
-                ? " | LATE-NIGHT CONTINUATION: Hours past 00:00 continue this same evening; plan genuinely late-open venues"
-                : ""
-            })`
-        )
+        .map((d) => {
+          const locScope =
+            d.city || d.district
+              ? ` | ASSIGNED LOCATION: ${[d.district, d.city || cities].filter(Boolean).join(", ")}`
+              : "";
+          return `- Day ${d.dayNumber}${d.date ? ` (${d.date})` : ""}${locScope}: Start ${d.startHour} → End ${d.endHourLabel} (${d.activeHours} active hours, target ~${d.targetStops} stops${
+            d.isOvernight
+              ? " | LATE-NIGHT CONTINUATION: Hours past 00:00 continue this same evening; plan genuinely late-open venues"
+              : ""
+          })`;
+        })
         .join("\n");
 
     const buildItineraryPrompt = (
@@ -524,7 +673,9 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       - Sequence stops geographically so each stop chains smoothly to the next on foot or via short transit hops.
       - Include realistic transit from the previous stop ("transportFromPrev", e.g., "6 min walk", "Metro Line 2 · 2 stops"; use "Start of day" for the first stop) and a genuinely useful "practicalTip" (e.g., "Book timed entry online to skip the 30-min queue").
       ${
-        districts
+        specs.some((s) => s.city || s.district)
+          ? `- STRICT PER-DAY AREA BOUNDARY: Whenever a day specifies an "ASSIGNED LOCATION" above, ALL venues for that day MUST be located strictly inside that assigned city/district (${country}).`
+          : districts
           ? `- STRICT AREA BOUNDARY: All venues MUST be located inside or within easy walking distance of "${districts}" (${cities}, ${country}).`
           : `- STRICT AREA BOUNDARY: All venues MUST be located in "${cities}, ${country}".`
       }
@@ -780,18 +931,21 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       .filter((spec) => rawDaysMap.has(spec.dayNumber))
       .map((spec, idx) => {
         const day = rawDaysMap.get(spec.dayNumber);
+        const dayFallbackArea = spec.district || spec.city || districts || cities;
         const normalizedLocations = normalizeDayLocations(
           day.locations || [],
           spec.startHour,
-          districts || cities,
+          dayFallbackArea,
           country
         );
 
         return {
           dayNumber: spec.dayNumber,
           date: spec.date,
-          title: day.title || `${cities} — Day ${spec.dayNumber}`,
+          title: day.title || `${spec.city || cities} — Day ${spec.dayNumber}`,
           color: day.color || palette[idx % palette.length],
+          city: spec.city,
+          district: spec.district,
           startHour: spec.startHour,
           endHour: spec.endHour,
           locations: normalizedLocations,
