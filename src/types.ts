@@ -43,6 +43,7 @@ export interface PlaceGuideData {
   gettingThere: string;
   bestTimeToVisit: string;
   sources: ExternalSource[];
+  sourceType?: "open-data" | "basic" | "ai";
 }
 
 export type HoursVerificationStatus = "verified" | "closed_warning" | "unverified";

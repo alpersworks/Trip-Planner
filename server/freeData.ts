@@ -20,6 +20,7 @@ export interface FreePlaceGuide {
   gettingThere: string;
   bestTimeToVisit: string;
   sources: { title: string; uri: string }[];
+  sourceType?: "open-data" | "basic" | "ai";
 }
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -598,18 +599,109 @@ async function fetchOsmDetailsForPoint(lat?: number, lng?: number, name?: string
   }
 }
 
-export async function fetchFreePlaceGuide(params: {
+export type BasicPlaceGuideParams = {
   name: string;
   description?: string;
   anecdote?: string;
   practicalTip?: string;
   transportFromPrev?: string;
+  openingHours?: string;
   address?: string;
   lat?: number;
   lng?: number;
   city?: string;
   country?: string;
-}): Promise<FreePlaceGuide | null> {
+};
+
+function composeBasicFreePlaceGuide(
+  params: BasicPlaceGuideParams,
+  osmTags: Record<string, any> | null
+): FreePlaceGuide {
+  const {
+    name,
+    description,
+    anecdote,
+    practicalTip,
+    transportFromPrev,
+    openingHours,
+    address,
+    lat,
+    lng,
+    city,
+    country,
+  } = params;
+
+  const highlights: string[] = [];
+  if (anecdote) highlights.push(anecdote);
+  if (practicalTip) highlights.push(practicalTip);
+  if (osmTags?.cuisine) {
+    highlights.push(`Featured cuisine / style: ${String(osmTags.cuisine).replace(/;/g, ", ")}`);
+  }
+  if (osmTags?.wheelchair === "yes") {
+    highlights.push("Wheelchair accessible.");
+  }
+
+  const sources: { title: string; uri: string }[] = [];
+  if (osmTags?.website && /^https?:\/\//i.test(String(osmTags.website))) {
+    sources.push({ title: "Official Website", uri: String(osmTags.website) });
+  }
+  if (typeof lat === "number" && typeof lng === "number" && (lat !== 0 || lng !== 0)) {
+    sources.push({
+      title: "OpenStreetMap Location Details",
+      uri: `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lng.toFixed(5)}#map=17/${lat.toFixed(
+        5
+      )}/${lng.toFixed(5)}`,
+    });
+  }
+  const searchQuery = [name, city, country].filter(Boolean).join(" ");
+  sources.push({
+    title: `Google Search — ${name}`,
+    uri: `https://www.google.com/search?q=${encodeURIComponent(searchQuery)}`,
+  });
+
+  const isStartNote =
+    !transportFromPrev ||
+    transportFromPrev === "Start of day" ||
+    transportFromPrev === "Güne başlangıç";
+
+  const resolvedHours = osmTags?.opening_hours
+    ? String(osmTags.opening_hours)
+    : openingHours && !/^unknown$/i.test(openingHours.trim())
+    ? `${openingHours} (estimated)`
+    : "Verify current opening hours on the official website or Google before visiting.";
+
+  return {
+    summary:
+      description ||
+      `${name} is a local stop in ${[city, country].filter(Boolean).join(", ") || "your itinerary"}.`,
+    openingHours: resolvedHours,
+    estimatedCost:
+      osmTags?.fee === "no"
+        ? "Free entry"
+        : osmTags?.charge
+        ? String(osmTags.charge)
+        : "Varies by menu / ticket type",
+    highlights: highlights.slice(0, 4),
+    foodOrDrinkTips:
+      "Use the 'Nearby Spots' button on this stop card to browse cafés, desserts, and restaurants right around the corner.",
+    gettingThere: !isStartNote
+      ? `${transportFromPrev} (${address || [city, country].filter(Boolean).join(", ")})`
+      : address || [city, country].filter(Boolean).join(", "),
+    bestTimeToVisit:
+      "Check peak hours or reserve ahead during weekends; use the AI Guide button below if you need live web tips.",
+    sources,
+    sourceType: "basic",
+  };
+}
+
+export async function buildBasicFreePlaceGuide(params: BasicPlaceGuideParams): Promise<FreePlaceGuide> {
+  const osmTags = await fetchOsmDetailsForPoint(params.lat, params.lng, params.name);
+  return composeBasicFreePlaceGuide(params, osmTags);
+}
+
+export async function fetchFreePlaceGuide(
+  params: BasicPlaceGuideParams & { fallbackToBasic?: boolean }
+): Promise<FreePlaceGuide | null> {
   const { name, description, anecdote, practicalTip, transportFromPrev, lat, lng, city, country } =
     params;
 
@@ -619,7 +711,7 @@ export async function fetchFreePlaceGuide(params: {
   ]);
 
   if (!enWiki) {
-    return null;
+    return params.fallbackToBasic ? composeBasicFreePlaceGuide(params, osmTags) : null;
   }
 
   const highlights: string[] = [];
@@ -672,6 +764,7 @@ export async function fetchFreePlaceGuide(params: {
     bestTimeToVisit:
       "Early mornings or late afternoons near sunset typically offer smaller crowds and better light.",
     sources,
+    sourceType: "open-data",
   };
 }
 
@@ -979,23 +1072,23 @@ function namesMatchPlace(stopName: string, osmName: string): boolean {
   return overlap >= 1 && overlap / aTokens.length >= 0.5;
 }
 
-/**
- * Single batched free OpenStreetMap Overpass query to pull real opening_hours tags
- * for itinerary stops and flag unverified or likely-closed stops automatically.
- */
-export async function enrichLocationsWithOpeningHours<
-  T extends {
-    name: string;
-    lat?: number;
-    lng?: number;
-    suggestedTime?: string;
-    isNextDay?: boolean;
-    openingHours?: string;
-    hoursStatus?: HoursStatus;
-    hoursNote?: string;
-  }
->(locations: T[], isoDate?: string): Promise<T[]> {
-  if (!Array.isArray(locations) || locations.length === 0) return locations;
+type EnrichableLocation = {
+  name: string;
+  lat?: number;
+  lng?: number;
+  suggestedTime?: string;
+  isNextDay?: boolean;
+  openingHours?: string;
+  hoursStatus?: HoursStatus;
+  hoursNote?: string;
+};
+
+async function fetchOverpassOpeningHoursElements<T extends EnrichableLocation>(
+  locations: T[],
+  maxPoints = 35,
+  timeoutMs = 3500
+): Promise<any[]> {
+  if (!Array.isArray(locations) || locations.length === 0) return [];
 
   const validPoints = locations
     .filter(
@@ -1006,45 +1099,50 @@ export async function enrichLocationsWithOpeningHours<
         Number.isFinite(loc.lng) &&
         !(loc.lat === 0 && loc.lng === 0)
     )
-    .slice(0, 30);
+    .slice(0, maxPoints);
 
-  let osmElements: any[] = [];
+  if (validPoints.length === 0) return [];
 
-  if (validPoints.length > 0) {
-    const clauses = validPoints
-      .map(
-        (loc) =>
-          `nwr(around:110,${Number(loc.lat).toFixed(5)},${Number(loc.lng).toFixed(5)})["opening_hours"];`
-      )
-      .join("");
-    const overpassQuery = `[out:json][timeout:4];(${clauses});out center tags 80;`;
+  const clauses = validPoints
+    .map(
+      (loc) =>
+        `nwr(around:110,${Number(loc.lat).toFixed(5)},${Number(loc.lng).toFixed(5)})["opening_hours"];`
+    )
+    .join("");
+  const overpassQuery = `[out:json][timeout:4];(${clauses});out center tags 80;`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3800);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    try {
-      const res = await fetch("https://overpass-api.de/api/interpreter", {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-          "User-Agent": "TripPlannerAlpersWorks/1.0",
-        },
-        body: `data=${encodeURIComponent(overpassQuery)}`,
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        const data: any = await res.json();
-        if (Array.isArray(data?.elements)) {
-          osmElements = data.elements;
-        }
+  try {
+    const res = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        "User-Agent": "TripPlannerAlpersWorks/1.0",
+      },
+      body: `data=${encodeURIComponent(overpassQuery)}`,
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (res.ok) {
+      const data: any = await res.json();
+      if (Array.isArray(data?.elements)) {
+        return data.elements;
       }
-    } catch {
-      clearTimeout(timeoutId);
     }
+  } catch {
+    clearTimeout(timeoutId);
   }
+  return [];
+}
 
+function applyOpeningHoursToLocations<T extends EnrichableLocation>(
+  locations: T[],
+  osmElements: any[],
+  isoDate?: string
+): T[] {
   return locations.map((loc) => {
     let matchedOsmHours: string | undefined;
 
@@ -1123,4 +1221,32 @@ export async function enrichLocationsWithOpeningHours<
       hoursNote: "Opening/closing hours not available — please verify before visiting.",
     };
   });
+}
+
+/**
+ * Single batched free OpenStreetMap Overpass query to pull real opening_hours tags
+ * for itinerary stops and flag unverified or likely-closed stops automatically.
+ */
+export async function enrichLocationsWithOpeningHours<T extends EnrichableLocation>(
+  locations: T[],
+  isoDate?: string
+): Promise<T[]> {
+  if (!Array.isArray(locations) || locations.length === 0) return locations;
+  const osmElements = await fetchOverpassOpeningHoursElements(locations, 30, 3800);
+  return applyOpeningHoursToLocations(locations, osmElements, isoDate);
+}
+
+/**
+ * Executes a single batched Overpass query across all days of an itinerary so
+ * multi-day routes never trigger parallel Overpass rate limits.
+ */
+export async function enrichItineraryDaysWithOpeningHours<T extends EnrichableLocation>(
+  days: { locations: T[]; date?: string }[]
+): Promise<T[][]> {
+  if (!Array.isArray(days) || days.length === 0) return [];
+  const allLocations = days.flatMap((day) => (Array.isArray(day.locations) ? day.locations : []));
+  const osmElements = await fetchOverpassOpeningHoursElements(allLocations, 40, 3500);
+  return days.map((day) =>
+    applyOpeningHoursToLocations(Array.isArray(day.locations) ? day.locations : [], osmElements, day.date)
+  );
 }

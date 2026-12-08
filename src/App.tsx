@@ -45,6 +45,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { downloadKmlFile, buildGoogleMapsRouteUrl } from "./utils/googleMapsExport";
 import { postJson } from "./utils/apiClient";
+import { getCachedValue, setCachedValue } from "./utils/clientCache";
 import {
   PACE_OPTIONS,
   STOP_CATEGORY_LABELS,
@@ -282,11 +283,47 @@ export default function App() {
     }
 
     try {
+      const itineraryCacheKey = JSON.stringify({
+        country: (formInputs.country || "").trim().toLowerCase(),
+        cities: (formInputs.cities || "").trim().toLowerCase(),
+        districts: (formInputs.districts || "").trim().toLowerCase(),
+        accommodation: (formInputs.accommodation || "").trim().toLowerCase(),
+        arrivalDate: formInputs.arrivalDate || "",
+        arrivalTime: formInputs.arrivalTime || "",
+        departureDate: formInputs.departureDate || "",
+        departureTime: formInputs.departureTime || "",
+        planType: formInputs.planType,
+        daysCount: formInputs.daysCount,
+        travelStyle: (formInputs.travelStyle || "").trim().toLowerCase(),
+        travelStyles: Array.isArray(formInputs.travelStyles) ? formInputs.travelStyles : [],
+        pace: formInputs.pace || "orta",
+        globalStartHour: formInputs.globalStartHour || "09:00",
+        globalEndHour: formInputs.globalEndHour || "23:00",
+        customizeDayHours: Boolean(formInputs.customizeDayHours),
+        dayHours: Array.isArray(formInputs.dayHours) ? formInputs.dayHours : [],
+      });
+
+      const cachedItinerary = getCachedValue<ItineraryData>("itinerary_v1", itineraryCacheKey);
+      if (cachedItinerary && Array.isArray(cachedItinerary.days) && cachedItinerary.days.length > 0) {
+        setItinerary(cachedItinerary);
+        setMainView("route");
+        setSelectedDay(cachedItinerary.days[0]?.dayNumber ?? "all");
+        if (cachedItinerary.days[0]?.locations?.[0]) {
+          setActiveLocation(cachedItinerary.days[0].locations[0]);
+        }
+        showToast("Loaded from local cache (0 API credits used).");
+        return;
+      }
+
       const data = await postJson<ItineraryData>(
         "/api/generate-itinerary",
         formInputs,
         "Failed to generate itinerary."
       );
+
+      if (Array.isArray(data.days) && data.days.length > 0) {
+        setCachedValue("itinerary_v1", itineraryCacheKey, data, 24 * 60 * 60 * 1000, 10);
+      }
 
       setItinerary(data);
       setMainView("route");

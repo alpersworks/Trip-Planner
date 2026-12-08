@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { DestinationInsights, PlanInputs, ResearchAnswer, UpcomingEvent } from "../types";
 import { postJson } from "../utils/apiClient";
+import { getCachedValue, setCachedValue } from "../utils/clientCache";
 import {
   Calendar,
   MapPin,
@@ -41,6 +42,15 @@ export default function CityResearchPanel({
     const clean = text.trim();
     if (!clean || isSearching) return;
 
+    const cacheKey = `${clean}|${inputs.cities}|${inputs.country}`.toLowerCase();
+    const cached = getCachedValue<ResearchAnswer>("research_v1", cacheKey);
+    if (cached) {
+      setError(null);
+      setHistory((prev) => [cached, ...prev]);
+      setQuery("");
+      return;
+    }
+
     setIsSearching(true);
     setError(null);
 
@@ -56,6 +66,7 @@ export default function CityResearchPanel({
         },
         "Unable to complete your research query."
       );
+      setCachedValue("research_v1", cacheKey, data, 24 * 60 * 60 * 1000, 30);
       setHistory((prev) => [data, ...prev]);
       setQuery("");
     } catch (err: any) {

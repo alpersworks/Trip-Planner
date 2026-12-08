@@ -6,10 +6,13 @@ import {
   fetchFreePlaceGuide,
   searchLocationsFromPhoton,
   enrichLocationsWithOpeningHours,
+  enrichItineraryDaysWithOpeningHours,
 } from "./freeData.js";
 import { TtlCache, createRateLimiter } from "./cacheAndLimits.js";
 
-dotenv.config();
+if (!process.env.VERCEL) {
+  dotenv.config();
+}
 
 const app = express();
 
@@ -44,11 +47,11 @@ const openDataLimiter = createRateLimiter({
 });
 
 // Bounded server-side TTL caches (dramatically reduces API quota consumption across visitors)
-const insightsCache = new TtlCache<any>(100, 6 * 60 * 60 * 1000); // 6 hours
+const insightsCache = new TtlCache<any>(100, 12 * 60 * 60 * 1000); // 12 hours
 const placeGuideCache = new TtlCache<any>(200, 24 * 60 * 60 * 1000); // 24 hours
 const nearbyCache = new TtlCache<any>(250, 6 * 60 * 60 * 1000); // 6 hours
-const researchCache = new TtlCache<any>(150, 6 * 60 * 60 * 1000); // 6 hours
-const itineraryCache = new TtlCache<any>(60, 2 * 60 * 60 * 1000); // 2 hours
+const researchCache = new TtlCache<any>(150, 12 * 60 * 60 * 1000); // 12 hours
+const itineraryCache = new TtlCache<any>(60, 6 * 60 * 60 * 1000); // 6 hours
 const modifyDayCache = new TtlCache<any>(150, 30 * 60 * 1000); // 30 minutes
 const locationSearchCache = new TtlCache<string[]>(500, 24 * 60 * 60 * 1000); // 24 hours
 
@@ -109,25 +112,47 @@ function parseRetryDelayMs(errStr: string): number {
   return 2800;
 }
 
-// Active non-deprecated free-tier-friendly models with fast latency, separate-quota fallback, and 429 backoff
-async function generateContentWithRetry(prompt: string, config: Record<string, any> = {}) {
+// Prioritize high-quota low-latency flash-lite first, with gemini-4-hydrogen as fallback and a generous abort timeout
+async function generateContentWithRetry(
+  prompt: string,
+  config: Record<string, any> = {},
+  options: { timeoutMs?: number; label?: string; maxRounds?: number } = {}
+) {
   const ai = getGeminiClient();
-  const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+  const models = ["gemini-3.1-flash-lite", "gemini-4-hydrogen"];
+  const timeoutMs = options.timeoutMs ?? 45_000;
+  const label = options.label ?? "gemini";
+  const maxRounds = options.maxRounds ?? 1;
   const unavailableModels = new Set<string>();
+  const timedOutModels = new Set<string>();
   let lastError: any = null;
 
-  // Up to 2 full passes across available models so a brief RPM burst recovers automatically
-  for (let round = 1; round <= 2; round++) {
+  // Up to maxRounds passes across available models so a brief RPM burst or single slow model recovers automatically
+  for (let round = 1; round <= maxRounds; round++) {
     let sawRateLimit = false;
     let suggestedDelayMs = 2800;
 
     for (const modelName of models) {
-      if (unavailableModels.has(modelName)) continue;
+      if (unavailableModels.has(modelName) || timedOutModels.has(modelName)) continue;
+
+      const attemptStartedAt = Date.now();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(
+        () => controller.abort(new Error(`Timed out after ${timeoutMs}ms`)),
+        timeoutMs
+      );
 
       try {
-        const effectiveConfig: Record<string, any> = { ...config };
-        if (modelName === "gemini-4-hydrogen" && !effectiveConfig.thinkingConfig) {
-          effectiveConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+        const effectiveConfig: Record<string, any> = {
+          ...config,
+          abortSignal: controller.signal,
+        };
+        if (!effectiveConfig.thinkingConfig) {
+          if (modelName === "gemini-4-hydrogen") {
+            effectiveConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+          } else if (modelName === "gemini-3.1-flash-lite") {
+            effectiveConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+          }
         }
         const response = await ai.models.generateContent({
           model: modelName,
@@ -135,12 +160,27 @@ async function generateContentWithRetry(prompt: string, config: Record<string, a
           config: effectiveConfig,
         });
         if (response && response.text) {
+          console.info(`[Route Service] ${label} ${modelName} ok in ${Date.now() - attemptStartedAt}ms`);
           return response;
         }
       } catch (err: any) {
         lastError = err;
+        const elapsedMs = Date.now() - attemptStartedAt;
         const errStr = String(err?.message || err);
-        console.warn(`[Route Service] ${modelName} round ${round} error:`, errStr.slice(0, 220));
+        const isTimeout =
+          controller.signal.aborted ||
+          err?.name === "AbortError" ||
+          /timed out|timeout|abort/i.test(errStr);
+
+        if (isTimeout) {
+          console.warn(
+            `[Route Service] ${label} ${modelName} round ${round} timed out after ${elapsedMs}ms — trying next model`
+          );
+          timedOutModels.add(modelName);
+          continue;
+        }
+
+        console.warn(`[Route Service] ${label} ${modelName} round ${round} error (${elapsedMs}ms):`, errStr.slice(0, 220));
 
         if (
           errStr.includes("401") ||
@@ -161,13 +201,28 @@ async function generateContentWithRetry(prompt: string, config: Record<string, a
           // Immediately try next model (different model = separate RPM quota)
           continue;
         }
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
 
-    if (round < 2 && unavailableModels.size < models.length) {
+    const remainingRunnable = models.filter(
+      (m) => !unavailableModels.has(m) && !timedOutModels.has(m)
+    );
+    if (remainingRunnable.length === 0) {
+      break;
+    }
+
+    if (round < maxRounds) {
       const waitMs = sawRateLimit ? suggestedDelayMs : 1200;
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
+  }
+
+  if (timedOutModels.size > 0 && timedOutModels.size + unavailableModels.size >= models.length) {
+    throw new Error(
+      "The route generator took too long to respond. Please try again — or try fewer days or a lighter pace."
+    );
   }
 
   const msg = String(lastError?.message || "");
@@ -479,6 +534,7 @@ function calculateServerFlightSchedule(params: {
 
 // 1. Generate Itinerary Endpoint
 app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
+  const reqStartedAt = Date.now();
   try {
     const country = sanitizeText(req.body?.country, 80);
     const cities = sanitizeText(req.body?.cities, 120);
@@ -618,87 +674,64 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     ) => {
       const dayNumbersList = specs.map((d) => d.dayNumber).join(", ");
       const conciseRule =
-        totalDays >= 5
-          ? "- Keep each description, anecdote, and practicalTip concise (1 crisp sentence each) so ALL requested days fit completely without truncation."
-          : "";
+        "- Keep description, anecdote, and practicalTip to 1 crisp sentence each (max ~15 words) and extraPlaces to 1–2 short nearby names so ALL days fit in one fast response.";
       const avoidDuplicatesRule =
         alreadyPlannedNames.length > 0
-          ? `- DO NOT REPEAT ANY OF THESE ALREADY-PLANNED STOPS: ${alreadyPlannedNames.slice(0, 90).join(", ")}.`
+          ? `- DO NOT REPEAT THESE ALREADY-PLANNED STOPS: ${alreadyPlannedNames.slice(0, 80).join(", ")}.`
           : "";
       const insightsInstruction = includeInsights
         ? `
-      ### DESTINATION INSIGHTS (Include in "insights" object):
-      - Provide 3–4 real notable seasonal events, exhibitions, markets, or shows for ${cities}, ${country}${
-            arrivalDate && departureDate ? ` around ${arrivalDate} to ${departureDate}` : ""
+      ### DESTINATION INSIGHTS ("insights" object):
+      - 2–3 real seasonal events/exhibitions/markets in ${cities}, ${country}${
+            arrivalDate && departureDate ? ` (${arrivalDate}–${departureDate})` : ""
           }.
-      - Provide a practical 2-sentence airport transfer & public transit summary ("transportSummary"), a 1–2 sentence seasonal weather/packing note ("weatherOrSeasonNote"), and 4 genuinely useful "localTips".`
+      - 1 crisp sentence each for "transportSummary" and "weatherOrSeasonNote", plus 3 concise "localTips".`
         : "";
 
       return `
-      You are a seasoned, street-smart travel planner who has genuinely walked these cities and knows their neighborhood rhythms.
-      Design like a real human traveler — someone who gets hungry, enjoys a quick gelato or espresso down a side street, appreciates logical walking loops, and knows where to go late at night.
+      You are an experienced local travel planner who designs practical, walkable city routes.
 
-      ### CRITICAL DAY COUNT REQUIREMENT (NON-NEGOTIABLE):
-      - You MUST output EXACTLY ${specs.length} separate day objects in the "days" array for dayNumber(s): [${dayNumbersList}].
-      - NEVER stop after Day 1 or omit any requested day! Every single day listed below must appear with its own distinct neighborhood/theme and full list of stops.
+      ### CRITICAL DAY COUNT:
+      - Output EXACTLY ${specs.length} day objects in "days" for dayNumber(s): [${dayNumbersList}]. Never omit any day.
       ${conciseRule}
       ${avoidDuplicatesRule}
 
       ### Trip Details:
-      - Country: ${country}
-      - City / Cities: ${cities}
-      - Districts / Neighborhood Focus: ${districts || "Not specified (City-wide)"}
-      - Dates: ${arrivalDate || "Not specified"} (${arrivalTime || ""}) → ${departureDate || "Not specified"} (${departureTime || ""})
-      - Accommodation: ${accommodation || "Not specified"}
-      - Planning Mode: ${planType === "flights" ? "Match net time between flights" : `${totalDays}-day itinerary`}
-      - Trip Focus (Priority Order): ${travelStyle || "General Highlights"}
-      ${Array.isArray(travelStyles) && travelStyles.length > 0 ? `- Selected Themes: ${travelStyles.join(" → ")}` : ""}
-      - Travel Pace: ${paceRules.label}
+      - Destination: ${cities}, ${country}${districts ? ` | Focus: ${districts}` : ""}
+      - Dates: ${arrivalDate || "Flexible"} (${arrivalTime || ""}) → ${departureDate || "Flexible"} (${departureTime || ""})
+      - Accommodation: ${accommodation || "Central"}
+      - Mode: ${planType === "flights" ? "Match net time between flights" : `${totalDays}-day itinerary`}
+      - Themes: ${travelStyle || "General Highlights"}${
+        Array.isArray(travelStyles) && travelStyles.length > 0 ? ` (${travelStyles.join(" → ")})` : ""
+      }
+      - Pace: ${paceRules.label} — ${paceRules.instruction}
 
-      ### PACE & RHYTHM RULE (VERY IMPORTANT):
-      ${paceRules.instruction}
-
-      ### DAY-BY-DAY SCHEDULE & LATE-NIGHT CONTINUATION RULES (CRITICAL):
+      ### DAY SCHEDULE & LATE-NIGHT RULES:
       ${formatDaySpecsText(specs)}
+      1. Flow strictly forward from each day's start hour. Never place venues outside real opening hours (no daytime shops/museums/standard cafés at 23:00–05:00).
+      2. Post-00:00 hours ("Midnight" / "Next Night") continue that SAME evening: mark "isNextDay": true and schedule only genuinely 24/7 diners/street food, late-night bars/clubs (open until 03:00–05:00), or open-access landmarks/promenades/viewpoints.
+      3. Fill "openingHours" honestly (e.g. "09:00-19:00", "24/7", "18:00-04:00", or "Unknown" if unsure).
+      4. In flight mode, factor +1h landing buffer on Day 1 and -3.5h departure buffer on the final day when sensible.
 
-      STRICT CHRONOLOGICAL & OPENING-HOURS RULES (CRITICAL):
-      1. Every day MUST start at its specified morning start hour (e.g., 09:00 or 10:00) and flow strictly forward (morning → afternoon → evening → late night).
-      2. NEVER schedule a venue outside its real opening hours! Especially NEVER place a shop, boutique, museum, bakery, or standard café/restaurant that closes at 20:00–22:00 into a late-night slot (23:00–05:00).
-      3. If a day ends at "00:00 (Midnight)" or "01:00 / 02:00 / 03:00 / 04:00 / 05:00 (Next Night)", those post-midnight hours are the CONTINUATION OF THAT SAME EVENING:
-         - NEVER schedule 03:00 before 09:00 in reverse order.
-         - Correct example: 09:30 → 11:00 → ... → 21:00 → 22:45 → 00:15 → 01:45 → 03:00 → 04:00.
-         - Mark all post-00:00 stops with "isNextDay": true.
-         - For 00:00–05:00 slots, ONLY recommend places genuinely open at that exact hour: authentic 24/7 diners/soup houses/street-food spots (e.g., 24h çorbacı/kokoreççi in Istanbul, 24h diners/ramen shops), late-night clubs/music bars genuinely open until 03:00–05:00, or open-access illuminated landmarks, waterfront promenades, bridges, squares, and night viewpoints.
-         - Fill "openingHours" honestly (e.g., "09:00-19:00", "24/7", "18:00-04:00"). If you are not certain of a venue's exact hours, output "Unknown" — never fabricate 24/7 hours for a venue that closes in the evening.
-      4. In flight mode, factor in landing time (+1 hr buffer on Day 1) and departure flight (-3.5 hr buffer on the final day) whenever it produces a sensible day flow.
-
-      ### HUMAN-CENTERED ROUTE & GEOGRAPHIC DIVERSITY RULES:
-      - Even if the traveler didn't choose "Food & Drink", real people still eat during a 12–18 hour day! Keep the primary focus aligned with their chosen themes, while naturally weaving in lunch, dinner, and (especially on Fast/Packed pace) quick coffee, gelato, local pastry, or street-food stops.
-      - Sequence stops geographically so each stop chains smoothly to the next on foot or via short transit hops.
-      - Include realistic transit from the previous stop ("transportFromPrev", e.g., "6 min walk", "Metro Line 2 · 2 stops", "Ferry · 20 min"; use "Start of day" for the first stop) and a genuinely useful "practicalTip" (e.g., "Book timed entry online to skip the 30-min queue").
+      ### ROUTE & GEOGRAPHY:
+      - Include realistic meals (lunch/dinner) and quick coffee/snack breaks appropriate to pace, chained in logical walking/short-transit order with "transportFromPrev" ("Start of day" for stop #1).
       ${
         specs.some((s) => s.city || s.district)
-          ? `- STRICT PER-DAY AREA BOUNDARY: Whenever a day specifies an "ASSIGNED LOCATION" above, ALL venues for that day MUST be located strictly inside that assigned city/district (${country}).`
+          ? `- STRICT PER-DAY BOUNDARY: Keep all stops strictly inside each day's ASSIGNED LOCATION (${country}).`
           : districts
-          ? `- STRICT AREA BOUNDARY: All venues MUST be located inside or within easy walking distance of "${districts}" (${cities}, ${country}).`
-          : `- STRICT AREA BOUNDARY: All venues MUST be located in "${cities}, ${country}".`
+          ? `- STRICT BOUNDARY: Keep all stops inside or within easy walk of "${districts}" (${cities}, ${country}).`
+          : `- STRICT BOUNDARY: Keep all stops in "${cities}, ${country}".`
       }
       ${
         totalDays >= 2 && !districts && !specs.some((s) => s.district)
-          ? `- MULTI-DAY REGIONAL DIVERSITY: Because this trip spans ${totalDays} days with no locked district filter, dedicate each day to a distinct quarter/side of the city rather than repeating the same tourist core. For multi-side cities, span both sides across different days (for example: in Istanbul, cover the European side on Day 1 and dedicate a day to the Anatolian / Asian side such as Kadıköy, Moda, Üsküdar, or Kuzguncuk via ferry; in New York, include Brooklyn alongside Manhattan; in London, balance Central/West with East/South Bank).`
+          ? `- REGIONAL DIVERSITY: Dedicate each day to a distinct quarter/side of the city (e.g., Istanbul: European + Anatolian/Kadıköy/Üsküdar; NYC: Manhattan + Brooklyn; London: Central/West + East/South Bank).`
           : ""
       }
-      ${
-        accommodation
-          ? `- ACCOMMODATION START: Begin each day at a logical starting point near or easily reached from "${accommodation}".`
-          : ""
-      }
-      - Every stop must be a REAL, existing venue with accurate latitude/longitude coordinates and street address. Never invent fictional places.
-      - Meet the target number of stops (targetStops) specified for each day.
+      ${accommodation ? `- Start each day near or easily reached from "${accommodation}".` : ""}
+      - Use ONLY real existing venues with accurate lat/lng and street addresses. Meet targetStops per day.
       ${insightsInstruction}
 
-      Write ALL text fields in natural, crisp English and adhere strictly to the JSON schema.
-      Note: For the "category" enum field, you MUST still output one of these exact internal keys: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga.
+      Write all text in crisp English. For "category", use ONLY one of: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga.
     `;
     };
 
@@ -764,7 +797,6 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
                     "practicalTip",
                     "transportFromPrev",
                     "isNextDay",
-                    "extraPlaces",
                   ],
                 },
               },
@@ -813,13 +845,33 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       };
     };
 
-    // Proactively split trips longer than 4 days into clean sequential chunks of <=4 days.
-    // This guarantees all requested days are generated without truncation AND eliminates competing parallel calls.
-    const CHUNK_SIZE = 4;
+    // Use 1-call chunks for 1–4 day trips (<=36 stops) and execute sequentially so we never trigger free-tier RPM bursts
+    const MAX_DAYS_PER_CHUNK = 4;
+    const MAX_STOPS_PER_CHUNK = 36;
     const initialChunks: (typeof daySpecs)[] = [];
-    for (let i = 0; i < daySpecs.length; i += CHUNK_SIZE) {
-      initialChunks.push(daySpecs.slice(i, i + CHUNK_SIZE));
+    let currentChunk: typeof daySpecs = [];
+    let currentChunkStops = 0;
+
+    for (const spec of daySpecs) {
+      if (
+        currentChunk.length > 0 &&
+        (currentChunk.length >= MAX_DAYS_PER_CHUNK ||
+          currentChunkStops + spec.targetStops > MAX_STOPS_PER_CHUNK)
+      ) {
+        initialChunks.push(currentChunk);
+        currentChunk = [];
+        currentChunkStops = 0;
+      }
+      currentChunk.push(spec);
+      currentChunkStops += spec.targetStops;
     }
+    if (currentChunk.length > 0) {
+      initialChunks.push(currentChunk);
+    }
+
+    console.info(
+      `[Generate Itinerary] start: ${cities}, ${country} | days=${totalDays} pace=${pace} chunks=${initialChunks.length}`
+    );
 
     const monthBucket = arrivalDate ? arrivalDate.slice(0, 7) : "any";
     const insightsCacheKey = `en|${country}|${cities}|${districts || ""}|${monthBucket}`.toLowerCase();
@@ -858,8 +910,8 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       const shouldIncludeInsights = chunkIdx === 0 && !bundledInsights;
 
       if (chunkIdx > 0) {
-        // Brief breathing room between sequential chunks to keep free-tier RPM smooth
-        await new Promise((resolve) => setTimeout(resolve, 650));
+        // Breathing room between sequential chunks so free-tier RPM stays clean
+        await new Promise((resolve) => setTimeout(resolve, 900));
       }
 
       const usedNames = Array.from(rawDaysMap.values()).flatMap((d: any) =>
@@ -868,10 +920,17 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
       try {
         const chunkPrompt = buildItineraryPrompt(chunk, usedNames, shouldIncludeInsights);
-        const chunkRes = await generateContentWithRetry(chunkPrompt, {
-          responseMimeType: "application/json",
-          responseSchema: buildItinerarySchema(chunk.length, shouldIncludeInsights),
-        });
+        const chunkRes = await generateContentWithRetry(
+          chunkPrompt,
+          {
+            responseMimeType: "application/json",
+            responseSchema: buildItinerarySchema(chunk.length, shouldIncludeInsights),
+          },
+          {
+            timeoutMs: 55_000,
+            label: `itinerary-chunk-${chunkIdx + 1}/${initialChunks.length}`,
+          }
+        );
 
         const rawText = chunkRes.text;
         if (!rawText) {
@@ -900,14 +959,17 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
         ingestChunkDays(chunk, chunkDays);
       } catch (chunkErr: any) {
         lastChunkError = chunkErr;
-        console.warn(`[Generate Itinerary] Batch ${chunkIdx + 1}/${initialChunks.length} failed:`, chunkErr?.message || chunkErr);
-        if (chunkIdx === 0) {
+        console.warn(
+          `[Generate Itinerary] Batch ${chunkIdx + 1}/${initialChunks.length} failed:`,
+          chunkErr?.message || chunkErr
+        );
+        if (chunkIdx === 0 && rawDaysMap.size === 0) {
           throw chunkErr;
         }
       }
     }
 
-    // Safety-net repair pass: if any days are still missing, fetch them in small chunks of <=3 days
+    // Safety-net repair pass: at most 1 repair chunk (up to 3 missing days) to protect free-tier quota
     const missingSpecs = daySpecs.filter((s) => !rawDaysMap.has(s.dayNumber));
     if (missingSpecs.length > 0) {
       const repairChunks: (typeof daySpecs)[] = [];
@@ -915,17 +977,25 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
         repairChunks.push(missingSpecs.slice(i, i + 3));
       }
 
-      for (const chunk of repairChunks.slice(0, 3)) {
-        await new Promise((resolve) => setTimeout(resolve, 750));
+      for (let rIdx = 0; rIdx < Math.min(repairChunks.length, 1); rIdx++) {
+        const chunk = repairChunks[rIdx];
+        await new Promise((resolve) => setTimeout(resolve, 900));
         try {
           const usedNames = Array.from(rawDaysMap.values()).flatMap((d: any) =>
             (d.locations || []).map((l: any) => String(l.name || "")).filter(Boolean)
           );
           const chunkPrompt = buildItineraryPrompt(chunk, usedNames, false);
-          const chunkRes = await generateContentWithRetry(chunkPrompt, {
-            responseMimeType: "application/json",
-            responseSchema: buildItinerarySchema(chunk.length, false),
-          });
+          const chunkRes = await generateContentWithRetry(
+            chunkPrompt,
+            {
+              responseMimeType: "application/json",
+              responseSchema: buildItinerarySchema(chunk.length, false),
+            },
+            {
+              timeoutMs: 45_000,
+              label: `itinerary-repair-${rIdx + 1}`,
+            }
+          );
           if (chunkRes.text) {
             const chunkParsed = extractJsonFromText(chunkRes.text);
             const chunkDays: any[] = Array.isArray(chunkParsed.days) ? chunkParsed.days : [];
@@ -940,36 +1010,39 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
     const palette = ["indigo", "emerald", "amber", "rose", "blue", "purple", "cyan", "violet"];
 
-    const normalizedDays = await Promise.all(
-      daySpecs
-        .filter((spec) => rawDaysMap.has(spec.dayNumber))
-        .map(async (spec, idx) => {
-          const day = rawDaysMap.get(spec.dayNumber);
-          const dayFallbackArea = spec.district || spec.city || districts || cities;
-          const normalizedLocations = normalizeDayLocations(
-            day.locations || [],
-            spec.startHour,
-            dayFallbackArea,
-            country
-          );
-          const verifiedLocations = await enrichLocationsWithOpeningHours(
-            normalizedLocations,
-            spec.date
-          );
+    const presentDaySpecs = daySpecs.filter((spec) => rawDaysMap.has(spec.dayNumber));
+    const preNormalizedDays = presentDaySpecs.map((spec) => {
+      const day = rawDaysMap.get(spec.dayNumber);
+      const dayFallbackArea = spec.district || spec.city || districts || cities;
+      const normalizedLocations = normalizeDayLocations(
+        day.locations || [],
+        spec.startHour,
+        dayFallbackArea,
+        country
+      );
+      return {
+        spec,
+        day,
+        date: spec.date,
+        locations: normalizedLocations,
+      };
+    });
 
-          return {
-            dayNumber: spec.dayNumber,
-            date: spec.date,
-            title: day.title || `${spec.city || cities} — Day ${spec.dayNumber}`,
-            color: day.color || palette[idx % palette.length],
-            city: spec.city,
-            district: spec.district,
-            startHour: spec.startHour,
-            endHour: spec.endHour,
-            locations: verifiedLocations,
-          };
-        })
+    const enrichedDaysLocations = await enrichItineraryDaysWithOpeningHours(
+      preNormalizedDays.map((d) => ({ locations: d.locations, date: d.date }))
     );
+
+    const normalizedDays = preNormalizedDays.map((entry, idx) => ({
+      dayNumber: entry.spec.dayNumber,
+      date: entry.spec.date,
+      title: entry.day.title || `${entry.spec.city || cities} — Day ${entry.spec.dayNumber}`,
+      color: entry.day.color || palette[idx % palette.length],
+      city: entry.spec.city,
+      district: entry.spec.district,
+      startHour: entry.spec.startHour,
+      endHour: entry.spec.endHour,
+      locations: enrichedDaysLocations[idx] || entry.locations,
+    }));
 
     if (normalizedDays.length === 0) {
       throw lastChunkError || new Error("Failed to generate itinerary days. Please try again.");
@@ -988,9 +1061,13 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       itineraryCache.set(itineraryCacheKey, payload);
     }
 
+    console.info(
+      `[Generate Itinerary] done: ${cities}, ${country} | days=${normalizedDays.length}/${totalDays} in ${Date.now() - reqStartedAt}ms`
+    );
+
     res.json(payload);
   } catch (error: any) {
-    console.error("Generate itinerary error:", error);
+    console.error(`Generate itinerary error (${Date.now() - reqStartedAt}ms):`, error);
     res.status(500).json({ error: error.message || "Failed to generate itinerary." });
   }
 });
@@ -1094,19 +1171,23 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
       ],
     };
 
-    const response = await generateContentWithRetry(prompt, {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          mode: { type: Type.STRING, description: "Either 'updated' or 'suggestions'" },
-          assistantNote: { type: Type.STRING },
-          updatedLocations: { type: Type.ARRAY, items: spotSchema },
-          suggestedSpots: { type: Type.ARRAY, items: spotSchema },
+    const response = await generateContentWithRetry(
+      prompt,
+      {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            mode: { type: Type.STRING, description: "Either 'updated' or 'suggestions'" },
+            assistantNote: { type: Type.STRING },
+            updatedLocations: { type: Type.ARRAY, items: spotSchema },
+            suggestedSpots: { type: Type.ARRAY, items: spotSchema },
+          },
+          required: ["mode", "assistantNote"],
         },
-        required: ["mode", "assistantNote"],
       },
-    });
+      { timeoutMs: 30_000, label: "modify-day" }
+    );
 
     const sources = extractGroundingSources(response);
     const parsed = extractJsonFromText(response.text || "{}");
@@ -1142,10 +1223,11 @@ app.post("/api/modify-day", interactiveLimiter, async (req, res) => {
   }
 });
 
-// 3. Deep Place Guide & External Sources (Hybrid: Free English Wikipedia + OSM first, Gemini fallback + 24h cache)
+// 3. Deep Place Guide & External Sources (Hybrid: Free English Wikipedia + OSM first, opt-in AI fallback + 24h cache)
 app.post("/api/place-guide", openDataLimiter, async (req, res) => {
   try {
     const { location, arrivalDate } = req.body;
+    const allowAi = Boolean(req.body?.allowAi);
     const city = sanitizeText(req.body?.city, 80);
     const country = sanitizeText(req.body?.country, 80);
     if (!location?.name) {
@@ -1153,10 +1235,18 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
     }
 
     const placeName = sanitizeText(location.name, 140);
-    const cacheKey = `en|${placeName}|${city}|${country}`.toLowerCase();
-    const cached = placeGuideCache.get(cacheKey);
-    if (cached) {
-      return res.json(cached);
+    const aiCacheKey = `en|${placeName}|${city}|${country}|ai`.toLowerCase();
+    const freeCacheKey = `en|${placeName}|${city}|${country}|free`.toLowerCase();
+
+    const cachedAi = placeGuideCache.get(aiCacheKey);
+    if (cachedAi) {
+      return res.json(cachedAi);
+    }
+    if (!allowAi) {
+      const cachedFree = placeGuideCache.get(freeCacheKey);
+      if (cachedFree) {
+        return res.json(cachedFree);
+      }
     }
 
     // Step 1: Try 100% free English Wikipedia + OpenStreetMap (uses zero Gemini quota)
@@ -1166,39 +1256,43 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
       anecdote: location.anecdote,
       practicalTip: location.practicalTip,
       transportFromPrev: location.transportFromPrev,
+      openingHours: location.openingHours,
       address: location.address,
       lat: typeof location.lat === "number" ? location.lat : undefined,
       lng: typeof location.lng === "number" ? location.lng : undefined,
       city,
       country,
+      fallbackToBasic: !allowAi,
     });
     if (freeGuide) {
-      placeGuideCache.set(cacheKey, freeGuide);
+      placeGuideCache.set(freeCacheKey, freeGuide);
       return res.json(freeGuide);
     }
 
-    // Step 2: Fallback to live web-grounded guide for local venues without Wikipedia pages
+    // Step 2: Opt-in Gemini visitor guide (only when allowAi === true and Wikipedia did not match)
     const prompt = `
       Perform a live web search for "${placeName}" (${location.address || `${city || ""}, ${country || ""}`})${
       arrivalDate ? ` considering visits around ${arrivalDate}` : ""
     }.
-      Prepare a clear, accurate, practical visitor guide so the traveler doesn't need to leave the app to search.
-
-      Return ONLY valid JSON in natural English:
+      Prepare a concise, practical visitor guide in JSON:
       {
-        "summary": "2-3 sentence overview of the place, visitor impressions, and current status",
-        "openingHours": "Current opening hours (e.g., Daily 09:00 - 19:00, closed Mondays)",
+        "summary": "2-sentence overview of the place and current status",
+        "openingHours": "Current opening hours (e.g., Daily 09:00 - 19:00)",
         "estimatedCost": "Entry fee or typical spend per person (e.g., Free or ~€15)",
-        "highlights": ["Must-see or must-do detail 1", "Detail 2", "Detail 3"],
-        "foodOrDrinkTips": "What to eat, drink, or try inside or right next door",
-        "gettingThere": "Nearest metro/tram/bus stop and simple transit directions",
-        "bestTimeToVisit": "Best time of day to avoid crowds or enjoy the best atmosphere"
+        "highlights": ["Must-see detail 1", "Detail 2", "Detail 3"],
+        "foodOrDrinkTips": "What to try inside or right next door",
+        "gettingThere": "Nearest metro/tram/bus stop and simple directions",
+        "bestTimeToVisit": "Best time of day to avoid crowds"
       }
     `;
 
-    const response = await generateContentWithRetry(prompt, {
-      responseMimeType: "application/json",
-    });
+    const response = await generateContentWithRetry(
+      prompt,
+      {
+        responseMimeType: "application/json",
+      },
+      { timeoutMs: 25_000, label: "place-guide" }
+    );
 
     const sources = extractGroundingSources(response);
     const parsed = extractJsonFromText(response.text || "{}");
@@ -1212,8 +1306,9 @@ app.post("/api/place-guide", openDataLimiter, async (req, res) => {
       gettingThere: parsed.gettingThere || "",
       bestTimeToVisit: parsed.bestTimeToVisit || "",
       sources,
+      sourceType: "ai" as const,
     };
-    placeGuideCache.set(cacheKey, guidePayload);
+    placeGuideCache.set(aiCacheKey, guidePayload);
     res.json(guidePayload);
   } catch (error: any) {
     console.error("Place guide error:", error);
@@ -1251,14 +1346,18 @@ app.post("/api/research", interactiveLimiter, async (req, res) => {
 
       Return ONLY valid JSON in natural English:
       {
-        "answer": "Direct, comprehensive 2-4 sentence answer",
-        "bulletPoints": ["Concrete fact/price/hour/venue bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"]
+        "answer": "Direct, practical 2-sentence answer",
+        "bulletPoints": ["Concrete fact/price/hour/venue bullet 1", "Bullet 2", "Bullet 3"]
       }
     `;
 
-    const response = await generateContentWithRetry(prompt, {
-      responseMimeType: "application/json",
-    });
+    const response = await generateContentWithRetry(
+      prompt,
+      {
+        responseMimeType: "application/json",
+      },
+      { timeoutMs: 25_000, label: "research" }
+    );
 
     const sources = extractGroundingSources(response);
     const parsed = extractJsonFromText(response.text || "{}");
@@ -1310,7 +1409,7 @@ app.post("/api/nearby", openDataLimiter, async (req, res) => {
         country,
       });
 
-      const minMatchesNeeded = query ? 1 : 2;
+      const minMatchesNeeded = 1;
       if (osmResult && osmResult.places.length >= minMatchesNeeded) {
         nearbyCache.set(cacheKey, osmResult);
         return res.json(osmResult);
@@ -1350,9 +1449,13 @@ app.post("/api/nearby", openDataLimiter, async (req, res) => {
       }
     `;
 
-    const response = await generateContentWithRetry(prompt, {
-      responseMimeType: "application/json",
-    });
+    const response = await generateContentWithRetry(
+      prompt,
+      {
+        responseMimeType: "application/json",
+      },
+      { timeoutMs: 25_000, label: "nearby" }
+    );
 
     const sources = extractGroundingSources(response);
     const parsed = extractJsonFromText(response.text || "{}");
@@ -1402,40 +1505,44 @@ app.post("/api/alternative", interactiveLimiter, async (req, res) => {
       Write all fields in English (keep "category" as one of: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga) and follow the JSON schema.
     `;
 
-    const response = await generateContentWithRetry(prompt, {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          name: { type: Type.STRING },
-          description: { type: Type.STRING },
-          anecdote: { type: Type.STRING },
-          duration: { type: Type.STRING },
-          lat: { type: Type.NUMBER },
-          lng: { type: Type.NUMBER },
-          suggestedTime: { type: Type.STRING },
-          address: { type: Type.STRING },
-          category: { type: Type.STRING },
-          practicalTip: { type: Type.STRING },
-          transportFromPrev: { type: Type.STRING },
-          isNextDay: { type: Type.BOOLEAN },
-          extraPlaces: { type: Type.ARRAY, items: { type: Type.STRING } },
+    const response = await generateContentWithRetry(
+      prompt,
+      {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            name: { type: Type.STRING },
+            description: { type: Type.STRING },
+            anecdote: { type: Type.STRING },
+            duration: { type: Type.STRING },
+            lat: { type: Type.NUMBER },
+            lng: { type: Type.NUMBER },
+            suggestedTime: { type: Type.STRING },
+            address: { type: Type.STRING },
+            category: { type: Type.STRING },
+            practicalTip: { type: Type.STRING },
+            transportFromPrev: { type: Type.STRING },
+            isNextDay: { type: Type.BOOLEAN },
+            extraPlaces: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: [
+            "name",
+            "description",
+            "anecdote",
+            "duration",
+            "lat",
+            "lng",
+            "suggestedTime",
+            "address",
+            "category",
+            "practicalTip",
+            "extraPlaces",
+          ],
         },
-        required: [
-          "name",
-          "description",
-          "anecdote",
-          "duration",
-          "lat",
-          "lng",
-          "suggestedTime",
-          "address",
-          "category",
-          "practicalTip",
-          "extraPlaces",
-        ],
       },
-    });
+      { timeoutMs: 25_000, label: "alternative" }
+    );
 
     if (!response.text) {
       throw new Error("Could not generate an alternative stop.");
@@ -1487,88 +1594,96 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
       Write all fields in English (keep "category" as one of: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga).
     `;
 
-    const response = await generateContentWithRetry(prompt, {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          days: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                dayNumber: { type: Type.INTEGER },
-                newLocations: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      name: { type: Type.STRING },
-                      description: { type: Type.STRING },
-                      anecdote: { type: Type.STRING },
-                      duration: { type: Type.STRING },
-                      lat: { type: Type.NUMBER },
-                      lng: { type: Type.NUMBER },
-                      suggestedTime: { type: Type.STRING },
-                      address: { type: Type.STRING },
-                      category: { type: Type.STRING },
-                      practicalTip: { type: Type.STRING },
-                      transportFromPrev: { type: Type.STRING },
-                      isNextDay: { type: Type.BOOLEAN },
-                      extraPlaces: { type: Type.ARRAY, items: { type: Type.STRING } },
+    const response = await generateContentWithRetry(
+      prompt,
+      {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            days: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  dayNumber: { type: Type.INTEGER },
+                  newLocations: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        name: { type: Type.STRING },
+                        description: { type: Type.STRING },
+                        anecdote: { type: Type.STRING },
+                        duration: { type: Type.STRING },
+                        lat: { type: Type.NUMBER },
+                        lng: { type: Type.NUMBER },
+                        suggestedTime: { type: Type.STRING },
+                        address: { type: Type.STRING },
+                        category: { type: Type.STRING },
+                        practicalTip: { type: Type.STRING },
+                        transportFromPrev: { type: Type.STRING },
+                        isNextDay: { type: Type.BOOLEAN },
+                        extraPlaces: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      },
+                      required: [
+                        "name",
+                        "description",
+                        "anecdote",
+                        "duration",
+                        "lat",
+                        "lng",
+                        "suggestedTime",
+                        "address",
+                        "category",
+                        "practicalTip",
+                        "extraPlaces",
+                      ],
                     },
-                    required: [
-                      "name",
-                      "description",
-                      "anecdote",
-                      "duration",
-                      "lat",
-                      "lng",
-                      "suggestedTime",
-                      "address",
-                      "category",
-                      "practicalTip",
-                      "extraPlaces",
-                    ],
                   },
                 },
+                required: ["dayNumber", "newLocations"],
               },
-              required: ["dayNumber", "newLocations"],
             },
           },
+          required: ["days"],
         },
-        required: ["days"],
       },
-    });
+      { timeoutMs: 55_000, label: "expand-itinerary" }
+    );
 
     const parsed = extractJsonFromText(response.text || "{}");
 
-    const updatedDays = await Promise.all(
-      itinerary.days.map(async (origDay: any) => {
-        const origLocations = Array.isArray(origDay.locations) ? origDay.locations : [];
-        const expansion = parsed.days?.find((d: any) => d.dayNumber === origDay.dayNumber);
-        const existingNames = new Set(
-          origLocations.map((l: any) => String(l?.name || "").toLowerCase().trim())
-        );
-        const freshRaw = (Array.isArray(expansion?.newLocations) ? expansion.newLocations : [])
-          .filter((l: any) => l?.name && !existingNames.has(String(l.name).toLowerCase().trim()))
-          .map((l: any) => ({ ...l, isVisited: false, isIgnored: false }));
+    const dayNewStopsRaw = itinerary.days.map((origDay: any) => {
+      const origLocations = Array.isArray(origDay.locations) ? origDay.locations : [];
+      const expansion = parsed.days?.find((d: any) => d.dayNumber === origDay.dayNumber);
+      const existingNames = new Set(
+        origLocations.map((l: any) => String(l?.name || "").toLowerCase().trim())
+      );
+      const freshRaw = (Array.isArray(expansion?.newLocations) ? expansion.newLocations : [])
+        .filter((l: any) => l?.name && !existingNames.has(String(l.name).toLowerCase().trim()))
+        .map((l: any) => ({ ...l, isVisited: false, isIgnored: false }));
+      return { locations: freshRaw, date: origDay.date };
+    });
 
-        const freshEnriched = await enrichLocationsWithOpeningHours(freshRaw, origDay.date);
+    const enrichedNewStopsPerDay = await enrichItineraryDaysWithOpeningHours(dayNewStopsRaw);
 
-        const merged = normalizeDayLocations(
-          [...origLocations, ...freshEnriched],
-          origDay.startHour || "09:00",
-          origDay.district || origDay.city || districts || cities || "",
-          country || ""
-        );
+    const updatedDays = itinerary.days.map((origDay: any, idx: number) => {
+      const origLocations = Array.isArray(origDay.locations) ? origDay.locations : [];
+      const freshEnriched = enrichedNewStopsPerDay[idx] || [];
 
-        return {
-          ...origDay,
-          locations: merged,
-        };
-      })
-    );
+      const merged = normalizeDayLocations(
+        [...origLocations, ...freshEnriched],
+        origDay.startHour || "09:00",
+        origDay.district || origDay.city || districts || cities || "",
+        country || ""
+      );
+
+      return {
+        ...origDay,
+        locations: merged,
+      };
+    });
 
     res.json({
       ...itinerary,

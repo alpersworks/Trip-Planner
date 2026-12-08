@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { LocationDetails, PlaceGuideData } from "../types";
 import { postJson } from "../utils/apiClient";
+import { getCachedValue, setCachedValue } from "../utils/clientCache";
 import {
   X,
   Loader2,
@@ -13,6 +14,7 @@ import {
   MapPin,
   AlertCircle,
   CheckCircle2,
+  Sparkles,
 } from "lucide-react";
 import { motion } from "motion/react";
 
@@ -33,7 +35,10 @@ export default function PlaceGuideModal({
 }: PlaceGuideModalProps) {
   const [guide, setGuide] = useState<PlaceGuideData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isEnhancingAi, setIsEnhancingAi] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const guideCacheKey = `${location.name}|${city || ""}|${country || ""}`.trim().toLowerCase();
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -50,17 +55,28 @@ export default function PlaceGuideModal({
 
   useEffect(() => {
     let cancelled = false;
-    setIsLoading(true);
     setError(null);
+
+    const cached = getCachedValue<PlaceGuideData>("place_guide_v1", guideCacheKey);
+    if (cached) {
+      setGuide(cached);
+      setIsLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setIsLoading(true);
 
     postJson<PlaceGuideData>(
       "/api/place-guide",
-      { location, city, country, arrivalDate },
+      { location, city, country, arrivalDate, allowAi: false },
       "Unable to load venue guide."
     )
       .then((data) => {
         if (!cancelled) {
           setGuide(data);
+          setCachedValue("place_guide_v1", guideCacheKey, data, 7 * 24 * 60 * 60 * 1000, 40);
         }
       })
       .catch((err) => {
@@ -75,7 +91,26 @@ export default function PlaceGuideModal({
     return () => {
       cancelled = true;
     };
-  }, [location, city, country, arrivalDate]);
+  }, [location, city, country, arrivalDate, guideCacheKey]);
+
+  const handleLoadAiGuide = async () => {
+    if (isEnhancingAi) return;
+    setIsEnhancingAi(true);
+    setError(null);
+    try {
+      const data = await postJson<PlaceGuideData>(
+        "/api/place-guide",
+        { location, city, country, arrivalDate, allowAi: true },
+        "Unable to load AI venue guide."
+      );
+      setGuide(data);
+      setCachedValue("place_guide_v1", guideCacheKey, data, 7 * 24 * 60 * 60 * 1000, 40);
+    } catch (err: any) {
+      setError(err.message || "Failed to load AI venue guide.");
+    } finally {
+      setIsEnhancingAi(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -193,6 +228,32 @@ export default function PlaceGuideModal({
                     <span>What to Eat &amp; Drink Nearby</span>
                   </div>
                   <p className="text-xs text-amber-950/85 leading-relaxed">{guide.foodOrDrinkTips}</p>
+                </div>
+              )}
+
+              {guide.sourceType === "basic" && (
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-slate-600">
+                    Showing free itinerary &amp; OpenStreetMap info (0 API credits used).
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLoadAiGuide}
+                    disabled={isEnhancingAi}
+                    className="px-3 py-1.5 bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
+                  >
+                    {isEnhancingAi ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Loading AI Guide...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Want deeper visitor tips? Load AI Guide (uses 1 credit)</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               )}
 
