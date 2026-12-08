@@ -303,7 +303,7 @@ export default function App() {
         dayHours: Array.isArray(formInputs.dayHours) ? formInputs.dayHours : [],
       });
 
-      const cachedItinerary = getCachedValue<ItineraryData>("itinerary_v1", itineraryCacheKey);
+      const cachedItinerary = getCachedValue<ItineraryData>("itinerary_v2", itineraryCacheKey);
       if (cachedItinerary && Array.isArray(cachedItinerary.days) && cachedItinerary.days.length > 0) {
         setItinerary(cachedItinerary);
         setMainView("route");
@@ -322,7 +322,7 @@ export default function App() {
       );
 
       if (Array.isArray(data.days) && data.days.length > 0) {
-        setCachedValue("itinerary_v1", itineraryCacheKey, data, 24 * 60 * 60 * 1000, 10);
+        setCachedValue("itinerary_v2", itineraryCacheKey, data, 24 * 60 * 60 * 1000, 10);
       }
 
       setItinerary(data);

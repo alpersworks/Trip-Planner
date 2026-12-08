@@ -561,7 +561,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     }
 
     const itineraryCacheKey = JSON.stringify({
-      lang: "en-v5",
+      lang: "en-v6",
       country: country.toLowerCase(),
       cities: cities.toLowerCase(),
       districts: districts.toLowerCase(),
@@ -616,7 +616,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
         ? Math.min(paceRules.maxStops, 6)
         : totalDays >= 5
         ? Math.min(paceRules.maxStops, 8)
-        : paceRules.maxStops;
+        : Math.min(paceRules.maxStops, 16);
 
     const dayHoursArray = Array.isArray(dayHours) ? dayHours : [];
     const daySpecs = Array.from({ length: totalDays }).map((_, i) => {
@@ -630,12 +630,30 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       const dayCity = sanitizeText(custom?.city, 80);
       const dayDistrict = sanitizeText(custom?.district, 120);
       const activeHours = calculateActiveHours(startHour, endHour);
-      const isOvernight = parseExtendedMinutes(endHour) >= 24 * 60;
+      const startMin = parseExtendedMinutes(startHour);
+      let endMin = parseExtendedMinutes(endHour);
+      if (endMin <= startMin) {
+        endMin += 24 * 60;
+      }
+      const isOvernight = endMin >= 24 * 60;
+      const endHourLabel = formatExtendedHourLabel(endHour);
       const rawTarget = Math.round(activeHours * paceRules.stopsPerHour);
+      const scaledMin = Math.max(
+        3,
+        Math.min(paceRules.minStops, Math.ceil(activeHours * Math.max(0.42, paceRules.stopsPerHour * 0.72)))
+      );
       const targetStops = Math.max(
-        Math.min(paceRules.minStops, maxStopsPerDayForTripLength),
+        Math.min(scaledMin, maxStopsPerDayForTripLength),
         Math.min(maxStopsPerDayForTripLength, rawTarget)
       );
+      const minRequiredStops = Math.max(3, Math.min(targetStops, Math.round(targetStops * 0.8)));
+
+      const periods: string[] = [];
+      if (startMin < 12 * 60) periods.push("Morning");
+      if (startMin < 17 * 60 && endMin > 12 * 60) periods.push("Afternoon");
+      if (endMin > 17 * 60) periods.push("Evening");
+      if (isOvernight) periods.push(`Late Night (00:00–${endHourLabel})`);
+
       const dateStr = addDaysToIsoDate(arrivalDate, i);
 
       return {
@@ -645,10 +663,12 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
         district: dayDistrict || undefined,
         startHour,
         endHour,
-        endHourLabel: formatExtendedHourLabel(endHour),
+        endHourLabel,
         activeHours,
         isOvernight,
         targetStops,
+        minRequiredStops,
+        periods,
       };
     });
 
@@ -659,11 +679,11 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
             d.city || d.district
               ? ` | ASSIGNED LOCATION: ${[d.district, d.city || cities].filter(Boolean).join(", ")}`
               : "";
-          return `- Day ${d.dayNumber}${d.date ? ` (${d.date})` : ""}${locScope}: Start ${d.startHour} → End ${d.endHourLabel} (${d.activeHours} active hours, target ~${d.targetStops} stops${
+          return `- Day ${d.dayNumber}${d.date ? ` (${d.date})` : ""}${locScope}: Start ${d.startHour} → End ${d.endHourLabel} (${d.activeHours} active hours) | REQUIRED: ${d.minRequiredStops}–${d.targetStops} stops covering ALL active periods (${d.periods.join(" → ")}) with no multi-hour gaps${
             d.isOvernight
               ? " | LATE-NIGHT CONTINUATION: Hours past 00:00 continue this same evening; plan genuinely late-open venues"
               : ""
-          })`;
+          }`;
         })
         .join("\n");
 
@@ -674,7 +694,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     ) => {
       const dayNumbersList = specs.map((d) => d.dayNumber).join(", ");
       const conciseRule =
-        "- Keep description, anecdote, and practicalTip to 1 crisp sentence each (max ~15 words) and extraPlaces to 1–2 short nearby names so ALL days fit in one fast response.";
+        "- Keep each stop's description, anecdote, and practicalTip concise (1 crisp sentence, ~12–16 words), NEVER cut the number of stops short — you MUST meet every day's REQUIRED stop count and span from startHour all the way to endHourLabel with no empty 2+ hour gaps.";
       const avoidDuplicatesRule =
         alreadyPlannedNames.length > 0
           ? `- DO NOT REPEAT THESE ALREADY-PLANNED STOPS: ${alreadyPlannedNames.slice(0, 80).join(", ")}.`
@@ -691,7 +711,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
       return `
       You are an experienced local travel planner who designs practical, walkable city routes.
 
-      ### CRITICAL DAY COUNT:
+      ### CRITICAL DAY COUNT & STOP DENSITY:
       - Output EXACTLY ${specs.length} day objects in "days" for dayNumber(s): [${dayNumbersList}]. Never omit any day.
       ${conciseRule}
       ${avoidDuplicatesRule}
@@ -708,10 +728,11 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
       ### DAY SCHEDULE & LATE-NIGHT RULES:
       ${formatDaySpecsText(specs)}
-      1. Flow strictly forward from each day's start hour. Never place venues outside real opening hours (no daytime shops/museums/standard cafés at 23:00–05:00).
-      2. Post-00:00 hours ("Midnight" / "Next Night") continue that SAME evening: mark "isNextDay": true and schedule only genuinely 24/7 diners/street food, late-night bars/clubs (open until 03:00–05:00), or open-access landmarks/promenades/viewpoints.
-      3. Fill "openingHours" honestly (e.g. "09:00-19:00", "24/7", "18:00-04:00", or "Unknown" if unsure).
-      4. In flight mode, factor +1h landing buffer on Day 1 and -3.5h departure buffer on the final day when sensible.
+      1. Flow strictly forward from each day's start hour to endHourLabel. Never leave empty 2+ hour gaps; fill long/packed days (even in smaller cities) by weaving together landmarks, historic streets/bazaars, museums, viewpoints, local eateries, bakeries/cafés, waterfronts/parks, and evening/late-night bars, meyhanes, or 24h diners.
+      2. Never place venues outside real opening hours (no daytime shops/museums/standard cafés at 23:00–05:00).
+      3. Post-00:00 hours ("Midnight" / "Next Night") continue that SAME evening: mark "isNextDay": true and schedule only genuinely 24/7 diners/street food, late-night bars/clubs (open until 03:00–05:00), or open-access landmarks/promenades/viewpoints.
+      4. Fill "openingHours" honestly (e.g. "09:00-19:00", "24/7", "18:00-04:00", or "Unknown" if unsure).
+      5. In flight mode, factor +1h landing buffer on Day 1 and -3.5h departure buffer on the final day when sensible.
 
       ### ROUTE & GEOGRAPHY:
       - Include realistic meals (lunch/dinner) and quick coffee/snack breaks appropriate to pace, chained in logical walking/short-transit order with "transportFromPrev" ("Start of day" for stop #1).
@@ -728,14 +749,18 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
           : ""
       }
       ${accommodation ? `- Start each day near or easily reached from "${accommodation}".` : ""}
-      - Use ONLY real existing venues with accurate lat/lng and street addresses. Meet targetStops per day.
+      - Use ONLY real existing venues with accurate lat/lng and street addresses. Meet the REQUIRED stop count for every day.
       ${insightsInstruction}
 
       Write all text in crisp English. For "category", use ONLY one of: gezi, yemek, atistirmalik, kafe, gece, etkinlik, sinema, romantik, alisveris, doga.
     `;
     };
 
-    const buildItinerarySchema = (expectedDaysCount: number, includeInsights: boolean) => {
+    const buildItinerarySchema = (
+      expectedDaysCount: number,
+      includeInsights: boolean,
+      minStopsPerDay = 3
+    ) => {
       const properties: Record<string, any> = {
         totalHours: { type: Type.NUMBER },
         availableHours: { type: Type.NUMBER },
@@ -754,7 +779,7 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
               },
               locations: {
                 type: Type.ARRAY,
-                minItems: "3",
+                minItems: String(Math.max(3, minStopsPerDay)),
                 items: {
                   type: Type.OBJECT,
                   properties: {
@@ -920,11 +945,13 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
 
       try {
         const chunkPrompt = buildItineraryPrompt(chunk, usedNames, shouldIncludeInsights);
+        const chunkMinStops = Math.min(...chunk.map((d) => d.minRequiredStops));
         const chunkRes = await generateContentWithRetry(
           chunkPrompt,
           {
             responseMimeType: "application/json",
-            responseSchema: buildItinerarySchema(chunk.length, shouldIncludeInsights),
+            responseSchema: buildItinerarySchema(chunk.length, shouldIncludeInsights, chunkMinStops),
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
           {
             timeoutMs: 55_000,
@@ -985,11 +1012,13 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
             (d.locations || []).map((l: any) => String(l.name || "")).filter(Boolean)
           );
           const chunkPrompt = buildItineraryPrompt(chunk, usedNames, false);
+          const repairMinStops = Math.min(...chunk.map((d) => d.minRequiredStops));
           const chunkRes = await generateContentWithRetry(
             chunkPrompt,
             {
               responseMimeType: "application/json",
-              responseSchema: buildItinerarySchema(chunk.length, false),
+              responseSchema: buildItinerarySchema(chunk.length, false, repairMinStops),
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             },
             {
               timeoutMs: 45_000,
@@ -1062,7 +1091,9 @@ app.post("/api/generate-itinerary", heavyLimiter, async (req, res) => {
     }
 
     console.info(
-      `[Generate Itinerary] done: ${cities}, ${country} | days=${normalizedDays.length}/${totalDays} in ${Date.now() - reqStartedAt}ms`
+      `[Generate Itinerary] done: ${cities}, ${country} | days=${normalizedDays.length}/${totalDays} stops=[${normalizedDays
+        .map((d) => d.locations.length)
+        .join(",")}] in ${Date.now() - reqStartedAt}ms`
     );
 
     res.json(payload);
@@ -1598,6 +1629,7 @@ app.post("/api/expand-itinerary", heavyLimiter, async (req, res) => {
       prompt,
       {
         responseMimeType: "application/json",
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseSchema: {
           type: Type.OBJECT,
           properties: {
