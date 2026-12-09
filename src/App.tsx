@@ -1664,17 +1664,31 @@ export default function App() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="font-display text-sm font-bold text-slate-950">
+                <a
+                  href="https://www.alpersworks.com"
+                  target="_blank"
+                  rel="noopener"
+                  className="font-display text-sm font-bold text-slate-950 hover:underline underline-offset-2"
+                >
                   Alper&apos;s Works
-                </span>
+                </a>
                 <span className="text-xs text-slate-300">·</span>
                 <span className="text-xs font-medium text-slate-500">
                   Trip Planner &copy; {new Date().getFullYear()}
                 </span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
-                Alper&apos;s Works is a completely free, non-commercial, personal open-source project
-                shared openly with the community on GitHub.
+                Built by{" "}
+                <a
+                  href="https://www.alpersworks.com"
+                  target="_blank"
+                  rel="noopener"
+                  className="font-semibold text-slate-800 hover:text-slate-950 underline underline-offset-2"
+                >
+                  Alper Apaydın
+                </a>{" "}
+                as a completely free, non-commercial, personal open-source project shared openly with
+                the community on GitHub.
               </p>
             </div>
 
